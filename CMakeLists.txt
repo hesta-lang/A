@@ -60,7 +60,7 @@ if (ANDROID)
             "${DISCORD_SOCIAL_SDK_ROOT}/include")
         target_link_libraries(${PROJECT_NAME} PRIVATE discord_partner_sdk)
         target_link_options(${PROJECT_NAME} PRIVATE
-            "-Wl,-rpath,\$ORIGIN/../../resources")
+            "-Wl,-rpath,$ORIGIN/../../resources")
         target_compile_definitions(${PROJECT_NAME} PRIVATE DRPC_ANDROID_SOCIAL_SDK=1)
 
         if (DRPC_ANDROID_DIAGNOSTIC_INIT_ONLY)
