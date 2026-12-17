@@ -104,11 +104,24 @@ namespace {
             options.details.empty() ? "Playing Geometry Dash" : options.details,
             state.empty() ? "Playing Geometry Dash" : state);
 
-        // Do not send the legacy mod's asset keys through the Android Social SDK.
-        // Keys such as "gd-large" and difficulty names belong to the original RPC
-        // application and may not exist in the user's Discord application. An
-        // invalid custom asset can suppress the expected application-icon fallback.
-        // With no ActivityAssets set, Discord uses this Application ID's app icon.
+        // Preserve URL-based artwork, but skip legacy asset keys (for example
+        // "gd-large" and difficulty names) that may not exist in this Discord app.
+        const auto isImageUrl = [](const std::string& value) {
+            return value.starts_with("https://") || value.starts_with("http://");
+        };
+        discordpp::ActivityAssets assets;
+        bool hasAssets = false;
+        if (isImageUrl(options.largeImage)) {
+            assets.SetLargeImage(options.largeImage);
+            if (!options.largeImageText.empty()) assets.SetLargeText(options.largeImageText);
+            hasAssets = true;
+        }
+        if (isImageUrl(options.smallImage)) {
+            assets.SetSmallImage(options.smallImage);
+            if (!options.smallImageText.empty()) assets.SetSmallText(options.smallImageText);
+            hasAssets = true;
+        }
+        if (hasAssets) activity.SetAssets(std::move(assets));
 
         const auto startTimestamp = options.startTimestamp != 0
             ? options.startTimestamp
@@ -122,11 +135,11 @@ namespace {
 
         // Preserve the legacy RPC party display when the observer provides valid
         // party information. Discord requires a non-empty ID and at least one member.
-        if (!options.partyID.empty() && options.partySize >= 1) {
+        if (options.partyID.size() >= 2 && options.partySize >= 1) {
             discordpp::ActivityParty party;
             party.SetId(options.partyID);
             party.SetCurrentSize(options.partySize);
-            party.SetMaxSize(options.maxPartySize > 0 ? options.maxPartySize : 0);
+            party.SetMaxSize(options.maxPartySize >= options.partySize ? options.maxPartySize : 0);
             activity.SetParty(std::move(party));
         }
 
