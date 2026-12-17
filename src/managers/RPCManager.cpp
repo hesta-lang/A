@@ -65,6 +65,16 @@ namespace {
 
     void initializeAndroidDiscordClient() {
         if (s_discordClient) return;
+
+        const auto sdkMajor = discordpp::Client::GetVersionMajor();
+        const auto sdkMinor = discordpp::Client::GetVersionMinor();
+        const auto sdkPatch = discordpp::Client::GetVersionPatch();
+        geode::log::info("Discord Social SDK version: {}.{}.{}", sdkMajor, sdkMinor, sdkPatch);
+        if (sdkMajor < 1 || (sdkMajor == 1 && sdkMinor < 10)) {
+            geode::log::error("Discord Social SDK 1.10+ is required for Android Rich Presence without authentication.");
+            return;
+        }
+
         configureDiscordSdkThreading();
         s_discordClient = std::make_shared<discordpp::Client>();
         s_discordClient->SetApplicationId(std::stoull(APPLICATION_ID));
@@ -100,11 +110,39 @@ namespace {
         // invalid custom asset can suppress the expected application-icon fallback.
         // With no ActivityAssets set, Discord uses this Application ID's app icon.
 
-        if (options.startTimestamp != 0 || options.endTimestamp != 0) {
+        const auto startTimestamp = options.startTimestamp != 0
+            ? options.startTimestamp
+            : static_cast<int64_t>(RPCManager::get().startTime);
+        if (startTimestamp != 0 || options.endTimestamp != 0) {
             discordpp::ActivityTimestamps timestamps;
-            if (options.startTimestamp != 0) timestamps.SetStart(options.startTimestamp);
-            if (options.endTimestamp != 0) timestamps.SetEnd(options.endTimestamp);
-            activity.SetTimestamps(timestamps);
+            if (startTimestamp != 0) timestamps.SetStart(static_cast<uint64_t>(startTimestamp));
+            if (options.endTimestamp != 0) timestamps.SetEnd(static_cast<uint64_t>(options.endTimestamp));
+            activity.SetTimestamps(std::move(timestamps));
+        }
+
+        // Preserve the legacy RPC party display when the observer provides valid
+        // party information. Discord requires a non-empty ID and at least one member.
+        if (!options.partyID.empty() && options.partySize >= 1) {
+            discordpp::ActivityParty party;
+            party.SetId(options.partyID);
+            party.SetCurrentSize(options.partySize);
+            party.SetMaxSize(options.maxPartySize > 0 ? options.maxPartySize : 0);
+            activity.SetParty(std::move(party));
+        }
+
+        // The Social SDK supports up to two activity buttons.
+        for (size_t i = 0; i < options.buttons.size() && i < 2; ++i) {
+            const auto& sourceButton = options.buttons[i];
+            if (sourceButton.title.empty() || sourceButton.url.empty()) continue;
+            discordpp::ActivityButton button;
+            button.SetLabel(sourceButton.title);
+            button.SetUrl(sourceButton.url);
+            activity.AddButton(std::move(button));
+        }
+
+        if (!s_discordClient) {
+            geode::log::error("Discord Social SDK client is unavailable; skipping presence update.");
+            return;
         }
 
         s_discordClient->UpdateRichPresence(std::move(activity),
