@@ -1,20 +1,28 @@
 # Android ARM64 port status
 
-## What this package does
+## Target
 
-- Keeps DiscordRPC2's Geode hooks and Geometry Dash activity collection code.
-- Removes the unavailable `EclipseMenu/discord-presence` dependency from Android builds, so Android builds no longer fail just trying to fetch that desktop-oriented dependency.
-- Uses a compile-only Android backend. It stores the most recent `RPCOptions` and logs a clear warning; it does **not** publish Rich Presence yet.
-- Leaves the original desktop RPC backend intact for non-Android builds.
+- Geode v6.1.0 and Geometry Dash 2.2091.
+- Android64 / arm64-v8a.
+- Install as a normal `.geode` mod into the official Geode Android installation. No custom Geometry Dash or Geode APK is required.
+- Preserve the existing game-state collection in `src/managers/Observer.cpp`; Android transport changes stay in `RPCManager.cpp`.
 
-## Why the mobile status is not implemented yet
+## Android Rich Presence transport
 
-The original `discord-presence` / legacy `discord-rpc` transport targets a local Discord desktop client. It cannot simply connect to the Android Discord app. Discord's current documentation now describes Rich Presence over an unauthenticated RPC transport on Android via Discord Social SDK 1.10+, requiring the SDK, a registered Discord application ID, and a compatible Android integration. This source package does not include that SDK or a verified Geode-to-SDK bridge, so pretending the old IPC client works would be incorrect.
+Discord Social SDK 1.10+ supports Rich Presence over an unauthenticated RPC transport on Android. The Discord Android app must be installed and signed in, and the mod must use a valid Discord Application ID. This path does not use the SDK OAuth authentication flow, so the Android authentication activity intent filter and browser dependency are not prerequisites for basic Rich Presence.
 
-## Next implementation step
+The Android CMake configuration now enables the SDK by default, requires API 24+, copies the ARM64 SDK library into the package resources, and adds a relative linker RUNPATH. Builds fail if the required SDK headers or ABI library are missing instead of silently producing a mod with no presence.
 
-Integrate the official Discord Social SDK Android RPC transport behind a separate Android-only adapter, confirm the SDK's distribution/licensing and ABI requirements, then map `RPCOptions` fields to its `Activity` API. Keep all state collection in `Observer.cpp`; only replace the transport in `RPCManager.cpp`.
+## Important verification
 
-## Build
+A successful compile is not proof that Android can load the bundled SDK library. The Android64 workflow therefore inspects the generated `.geode` archive and the mod ELF metadata, checking that:
 
-The GitHub Actions workflow builds for Geode `Android64`. The resulting `.geode` is a test package, not a functional mobile Rich Presence release until the SDK adapter is implemented and tested on-device.
+- `libdiscord_partner_sdk.so` is present in the package.
+- The mod binary has a `DT_NEEDED` entry for the SDK.
+- The mod binary has an RPATH/RUNPATH entry for the packaged SDK resource directory.
+
+The final runtime check still requires installing the artifact in the official Geode APK, with the Discord Android app installed and signed in, then confirming that presence updates and clears correctly.
+
+## Desktop
+
+Non-Android builds keep the existing legacy RPC backend. The Android Social SDK is not linked on desktop.
