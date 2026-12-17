@@ -1,9 +1,9 @@
-name: Build DiscordRPC2 for Android64
+name: Build Discord Rich Presence for Android64
 
 on:
   workflow_dispatch:
   push:
-    branches: ["main"]
+    branches: ["main", "android64-geode-6-discord-rpc"]
     paths:
       - "src/**"
       - "CMakeLists.txt"
@@ -27,8 +27,8 @@ jobs:
           target: Android64
           sdk: latest
           build-config: Release
-          android-min-sdk: 23
-          configure-args: -DDRPC_ENABLE_ANDROID_SOCIAL_SDK=ON -DDRPC_ANDROID_DIAGNOSTIC_INIT_ONLY=ON
+          android-min-sdk: 24
+          configure-args: -DDRPC_ENABLE_ANDROID_SOCIAL_SDK=ON
       - name: Find generated package
         id: artifact
         shell: bash
@@ -37,9 +37,33 @@ jobs:
           if [ -z "$file" ]; then echo 'No .geode package generated'; exit 1; fi
           echo "file=$file" >> "$GITHUB_OUTPUT"
           echo "Generated: $file"
+      - name: Verify SDK is bundled and linked
+        shell: bash
+        run: |
+          set -euo pipefail
+          package="${{ steps.artifact.outputs.file }}"
+          unzip -l "$package"
+          sdk_entry="$(unzip -Z1 "$package" | grep -E '(^|/)libdiscord_partner_sdk\\.so
+ | head -n 1)"
+          if [ -z "$sdk_entry" ]; then
+            echo "Discord SDK library is missing from the .geode package."
+            exit 1
+          fi
+          mod_entry="$(unzip -Z1 "$package" | grep -E '\\.android64\\.so
+ | head -n 1)"
+          if [ -z "$mod_entry" ]; then
+            echo "Android64 mod binary was not found in the .geode package."
+            exit 1
+          fi
+          unzip -p "$package" "$mod_entry" > /tmp/geode-mod.so
+          readelf -d /tmp/geode-mod.so | tee /tmp/mod-dynamic.txt
+          grep -q 'libdiscord_partner_sdk.so' /tmp/mod-dynamic.txt
+          grep -Eq 'RUNPATH|RPATH' /tmp/mod-dynamic.txt
+          echo "SDK resource and mod linker dependency are present."
+
       - uses: actions/upload-artifact@v4
         with:
-          name: discordrpc2-android64-compile-test
+          name: discord-rich-presence-android64
           path: ${{ steps.artifact.outputs.file }}
           if-no-files-found: error
           retention-days: 14
