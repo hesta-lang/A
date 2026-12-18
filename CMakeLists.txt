@@ -28,7 +28,7 @@ add_subdirectory($ENV{GEODE_SDK} ${CMAKE_CURRENT_BINARY_DIR}/geode)
 # Discord Social SDK 1.10+ supports unauthenticated Rich Presence on Android.
 # The mod stages the bundled SDK and bridge in Geode's private runtime directory.
 if (ANDROID)
-    option(DRPC_ENABLE_ANDROID_SOCIAL_SDK "Enable Discord Social SDK for Android" ON)
+    option(DRPC_ENABLE_ANDROID_SOCIAL_SDK "Enable Discord Social SDK for Android" OFF)
 
     set(DRPC_ANDROID_API_LEVEL "")
     if (DEFINED ANDROID_PLATFORM)
