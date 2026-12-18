@@ -58,14 +58,9 @@ if (ANDROID)
             message(FATAL_ERROR "Discord Social SDK headers or ABI library are missing: ${DISCORD_SOCIAL_SDK_ROOT}")
         endif()
 
-        # Geode extracts resources to its shared resources directory. Android
-        # cannot resolve a DT_NEEDED dependency there before the mod initializes.
-        # The mod stages both libraries in its private runtime directory and
-        # dlopens the bridge; the bridge resolves the adjacent SDK via $ORIGIN.
-        file(MAKE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/resources")
-        configure_file("${DISCORD_SOCIAL_SDK_LIBRARY}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/resources/libdiscord_partner_sdk.so" COPYONLY)
-
+        # The SDK library is intentionally not bundled. The mod downloads the
+        # matching ARM64 runtime into its private config directory on first launch.
+        # The bridge is bundled and resolves the downloaded SDK through $ORIGIN.
         add_library(discord_partner_sdk SHARED IMPORTED)
         set_target_properties(discord_partner_sdk PROPERTIES
             IMPORTED_LOCATION "${DISCORD_SOCIAL_SDK_LIBRARY}"
