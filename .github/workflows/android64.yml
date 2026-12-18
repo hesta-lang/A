@@ -52,7 +52,10 @@ jobs:
           package="${{ steps.artifact.outputs.file }}"
           entries="$(unzip -Z1 "$package")"
           printf '%s\\n' "$entries" | grep -q 'libdiscord_rpc_bridge[.]so'
-          printf '%s\\n' "$entries" | grep -q 'libdiscord_partner_sdk[.]so'
+          if printf '%s\\n' "$entries" | grep -q 'libdiscord_partner_sdk[.]so'; then
+            echo "The native SDK must be downloaded at runtime, not bundled."
+            exit 1
+          fi
           mod_entry="$(printf '%s\\n' "$entries" | grep -F '.android64.so' | head -n 1)"
           test -n "$mod_entry"
           unzip -p "$package" "$mod_entry" > /tmp/geode-mod.so
