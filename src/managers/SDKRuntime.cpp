@@ -43,7 +43,7 @@ namespace {
         if (error || size != expectedSize) return false;
         std::ifstream input(path, std::ios::binary);
         std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
-        return input.eof() && bytes.size() == expectedSize && hashMatches(bytes, expectedHash);
+        return bytes.size() == expectedSize && hashMatches(bytes, expectedHash);
     }
     bool writeResponse(utils::web::WebResponse const& response,
                        std::filesystem::path const& destination,
