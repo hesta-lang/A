@@ -9,6 +9,7 @@
 #include <fstream>
 #include <array>
 #include <span>
+#include <vector>
 #include <memory>
 
 using namespace geode;
