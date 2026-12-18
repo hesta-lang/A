@@ -18,6 +18,9 @@ std::string getSysName() {
 
 $on_mod(Loaded) {
     auto& rpcManager = RPCManager::get();
+#if !defined(GEODE_IS_ANDROID)
+    rpcManager.initRPC();
+#endif
     rpcManager.defaultState = "Browsing menus";
     rpcManager.defaultLargeImage = "gd-large";
     rpcManager.defaultLargeImageText = fmt::format("Playing Geometry Dash on {}", getSysName());
@@ -28,6 +31,7 @@ $on_mod(Loaded) {
     Observer::get();
 }
 
+#if defined(GEODE_IS_ANDROID)
 $modify(DiscordRPCMenuLayer, MenuLayer) {
     bool init() {
         if (!MenuLayer::init()) return false;
@@ -38,3 +42,4 @@ $modify(DiscordRPCMenuLayer, MenuLayer) {
         return true;
     }
 };
+#endif
