@@ -30,7 +30,7 @@ jobs:
           sdk: latest
           build-config: Release
           android-min-sdk: 24
-          configure-args: -DDRPC_ENABLE_ANDROID_SOCIAL_SDK=OFF
+          configure-args: -DDRPC_ENABLE_ANDROID_SOCIAL_SDK=ON
 
       - name: Find generated package
         id: artifact
@@ -45,7 +45,7 @@ jobs:
           echo "file=$file" >> "$GITHUB_OUTPUT"
           echo "Generated: $file"
 
-      - name: Verify Android build excludes crashing Social SDK
+      - name: Verify Android build packages Discord Social SDK
         shell: bash
         run: |
           set -euo pipefail
@@ -53,16 +53,11 @@ jobs:
           entries="$(unzip -Z1 "$package")"
           mod_entry="$(printf '%s\n' "$entries" | grep -F '.android64.so' | head -n 1)"
           test -n "$mod_entry"
-          if printf '%s\n' "$entries" | grep -Eq 'libdiscord_partner_sdk[.]so|libdiscord_rpc_bridge[.]so'; then
-            echo "Android package unexpectedly contains the disabled Discord Social SDK."
-            exit 1
-          fi
+          printf '%s\n' "$entries" | grep -q 'libdiscord_partner_sdk.so'
+          printf '%s\n' "$entries" | grep -q 'libdiscord_rpc_bridge.so'
           unzip -p "$package" "$mod_entry" > /tmp/geode-mod.so
-          if readelf -d /tmp/geode-mod.so | grep -E 'discord_partner_sdk|discord_rpc_bridge'; then
-            echo "The Geode mod still links to the disabled Discord Social SDK."
-            exit 1
-          fi
-          echo "Verified: standalone Geode package without Social SDK dependencies."
+          readelf -d /tmp/geode-mod.so | grep -E 'discord_partner_sdk|discord_rpc_bridge'
+          echo "Verified: standalone Geode package includes the Social SDK bridge."
 
       - uses: actions/upload-artifact@v4
         with:
