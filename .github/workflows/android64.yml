@@ -51,9 +51,9 @@ jobs:
           set -euo pipefail
           package="${{ steps.artifact.outputs.file }}"
           entries="$(unzip -Z1 "$package")"
-          mod_entry="$(printf '%s\\n' "$entries" | grep -F '.android64.so' | head -n 1)"
+          mod_entry="$(printf '%s\n' "$entries" | grep -F '.android64.so' | head -n 1)"
           test -n "$mod_entry"
-          if printf '%s\\n' "$entries" | grep -Eq 'libdiscord_partner_sdk[.]so|libdiscord_rpc_bridge[.]so'; then
+          if printf '%s\n' "$entries" | grep -Eq 'libdiscord_partner_sdk[.]so|libdiscord_rpc_bridge[.]so'; then
             echo "Android package unexpectedly contains the disabled Discord Social SDK."
             exit 1
           fi
