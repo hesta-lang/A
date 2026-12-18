@@ -6,6 +6,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <array>
 #include <memory>
 
 using namespace geode;
@@ -30,7 +31,18 @@ namespace {
         std::error_code error;
         if (!std::filesystem::is_regular_file(path, error) || error) return false;
         const auto size = std::filesystem::file_size(path, error);
-        return !error && size == expectedSize;
+        if (error || size != expectedSize) return false;
+
+        std::ifstream input(path, std::ios::binary);
+        std::array<unsigned char, 4> magic{};
+        input.read(reinterpret_cast<char*>(magic.data()), magic.size());
+        if (input.gcount() != static_cast<std::streamsize>(magic.size())) return false;
+
+        if (path.extension() == ".aar") {
+            return magic[0] == 0x50 && magic[1] == 0x4b;
+        }
+        return magic[0] == 0x7f && magic[1] == 'E' &&
+               magic[2] == 'L' && magic[3] == 'F';
     }
 
     bool writeResponse(utils::web::WebResponse const& response,
