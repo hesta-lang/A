@@ -21,43 +21,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The SDK headers are versioned in external/discord-social-sdk/include.
-      # The Android AAR is stored as a GitHub Release asset because it exceeds
-      # GitHub's regular repository-file size limit. Extract its native ARM64
-      # library into the path expected by CMake before configuring the mod.
-      - name: Download and extract Discord Social SDK Android AAR
-        shell: bash
-        env:
-          DISCORD_SDK_AAR_URL: https://github.com/hesta-lang/A/releases/download/discord-sdk-android/discord_partner_sdk.aar
-        run: |
-          set -euo pipefail
-          sdk_root="external/discord-social-sdk"
-          aar="/tmp/discord_partner_sdk.aar"
-          native_dir="$sdk_root/libs/arm64-v8a"
-          mkdir -p "$native_dir"
-
-          curl --fail --location --retry 3 --retry-delay 2 \
-            "$DISCORD_SDK_AAR_URL" -o "$aar"
-
-          echo "Downloaded AAR size: $(stat -c '%s' "$aar") bytes"
-          unzip -t "$aar"
-
-          sdk_entry="$(unzip -Z1 "$aar" | grep -E '(^|/)arm64-v8a/libdiscord_partner_sdk[.]so$' | head -n 1 || true)"
-          if [ -z "$sdk_entry" ]; then
-            echo "The AAR does not contain libdiscord_partner_sdk.so for arm64-v8a."
-            echo "AAR contents:"
-            unzip -Z1 "$aar"
-            exit 1
-          fi
-
-          unzip -p "$aar" "$sdk_entry" > "$native_dir/libdiscord_partner_sdk.so"
-          test -s "$native_dir/libdiscord_partner_sdk.so"
-          file "$native_dir/libdiscord_partner_sdk.so"
-
-          test -s "$sdk_root/include/discordpp.h"
-          test -s "$sdk_root/include/cdiscord.h"
-          echo "Discord Social SDK headers and ARM64 native library are ready."
-
       - name: Build Geode mod for Android64
         id: build
         uses: geode-sdk/build-geode-mod@main
@@ -67,7 +30,7 @@ jobs:
           sdk: latest
           build-config: Release
           android-min-sdk: 24
-          configure-args: -DDRPC_ENABLE_ANDROID_SOCIAL_SDK=ON
+          configure-args: -DDRPC_ENABLE_ANDROID_SOCIAL_SDK=OFF
 
       - name: Find generated package
         id: artifact
@@ -82,37 +45,24 @@ jobs:
           echo "file=$file" >> "$GITHUB_OUTPUT"
           echo "Generated: $file"
 
-      - name: Verify SDK and bridge are bundled and linked
+      - name: Verify Android build excludes crashing Social SDK
         shell: bash
         run: |
           set -euo pipefail
           package="${{ steps.artifact.outputs.file }}"
-          unzip -l "$package"
           entries="$(unzip -Z1 "$package")"
-          sdk_entry="$(printf '%s\n' "$entries" | grep -F 'libdiscord_partner_sdk.so' | head -n 1)"
-          bridge_entry="$(printf '%s\n' "$entries" | grep -F 'libdiscord_rpc_bridge.so' | head -n 1)"
-          mod_entry="$(printf '%s\n' "$entries" | grep -F '.android64.so' | head -n 1)"
-          test -n "$sdk_entry"
-          test -n "$bridge_entry"
+          mod_entry="$(printf '%s\\n' "$entries" | grep -F '.android64.so' | head -n 1)"
           test -n "$mod_entry"
-
-          unzip -p "$package" "$bridge_entry" > /tmp/discord-rpc-bridge.so
+          if printf '%s\\n' "$entries" | grep -Eq 'libdiscord_partner_sdk[.]so|libdiscord_rpc_bridge[.]so'; then
+            echo "Android package unexpectedly contains the disabled Discord Social SDK."
+            exit 1
+          fi
           unzip -p "$package" "$mod_entry" > /tmp/geode-mod.so
-
-          readelf -d /tmp/discord-rpc-bridge.so | tee /tmp/bridge-dynamic.txt
-          grep -q 'libdiscord_partner_sdk.so' /tmp/bridge-dynamic.txt
-          grep -Fq '$ORIGIN' /tmp/bridge-dynamic.txt
-
-          readelf -d /tmp/geode-mod.so | tee /tmp/mod-dynamic.txt
-          if grep -q 'libdiscord_partner_sdk.so' /tmp/mod-dynamic.txt; then
-            echo "The Geode mod must not have a direct SDK dependency."
+          if readelf -d /tmp/geode-mod.so | grep -E 'discord_partner_sdk|discord_rpc_bridge'; then
+            echo "The Geode mod still links to the disabled Discord Social SDK."
             exit 1
           fi
-          if grep -q 'libdiscord_rpc_bridge.so' /tmp/mod-dynamic.txt; then
-            echo "The Geode mod must load the bridge dynamically, not through DT_NEEDED."
-            exit 1
-          fi
-          echo "SDK and bridge are packaged; bridge resolves its adjacent SDK with ORIGIN."
+          echo "Verified: standalone Geode package without Social SDK dependencies."
 
       - uses: actions/upload-artifact@v4
         with:
