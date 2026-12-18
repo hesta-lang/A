@@ -1,4 +1,5 @@
 #include "RPCManager.hpp"
+#include "SDKRuntime.hpp"
 
 #if defined(DRPC_ANDROID_SOCIAL_SDK)
 #include "DiscordBridge.hpp"
@@ -76,9 +77,9 @@ namespace {
 
         namespace fs = std::filesystem;
         const auto resources = geode::Mod::get()->getResourcesDir();
-        const auto runtime = geode::Mod::get()->getTempDir();
+        const auto config = geode::Mod::get()->getConfigDir();
         const fs::path resourceDir(resources.string());
-        const fs::path runtimeDir(runtime.string());
+        const fs::path runtimeDir = fs::path(config.string()) / "discord-sdk";
 
         std::error_code error;
         fs::create_directories(runtimeDir, error);
@@ -87,21 +88,22 @@ namespace {
             return false;
         }
 
-        for (const auto* filename : {
-            "libdiscord_partner_sdk.so",
-            "libdiscord_rpc_bridge.so"
-        }) {
-            const auto source = resourceDir / filename;
-            const auto destination = runtimeDir / filename;
-            if (!fs::exists(source)) {
-                geode::log::error("Discord RPC: packaged resource is missing: {}", source.string());
-                return false;
-            }
-            fs::copy_file(source, destination, fs::copy_options::overwrite_existing, error);
-            if (error) {
-                geode::log::error("Discord RPC: failed to stage {}: {}", filename, error.message());
-                return false;
-            }
+        const auto sdkPath = runtimeDir / "libdiscord_partner_sdk.so";
+        if (!fs::is_regular_file(sdkPath)) {
+            geode::log::error("Discord RPC: downloaded native SDK is missing: {}", sdkPath.string());
+            return false;
+        }
+
+        const auto bridgeSource = resourceDir / "libdiscord_rpc_bridge.so";
+        const auto bridgeDestination = runtimeDir / "libdiscord_rpc_bridge.so";
+        if (!fs::exists(bridgeSource)) {
+            geode::log::error("Discord RPC: packaged bridge is missing: {}", bridgeSource.string());
+            return false;
+        }
+        fs::copy_file(bridgeSource, bridgeDestination, fs::copy_options::overwrite_existing, error);
+        if (error) {
+            geode::log::error("Discord RPC: failed to stage bridge: {}", error.message());
+            return false;
         }
 
         const auto bridgePath = (runtimeDir / "libdiscord_rpc_bridge.so").string();
@@ -208,10 +210,19 @@ void RPCManager::initRPC() {
         geode::log::error("Discord RPC: callback pump unavailable; SDK initialization skipped.");
         return;
     }
-    if (!loadAndroidDiscordBridge()) {
-        geode::log::error("Discord Rich Presence could not initialize its bundled Android SDK.");
-        return;
-    }
+    ensureDiscordSDKRuntime([](bool ready) {
+        if (!ready) {
+            geode::log::error("Discord Rich Presence runtime download/validation failed; the game will continue without RPC.");
+            return;
+        }
+        if (!loadAndroidDiscordBridge()) {
+            geode::log::error("Discord Rich Presence could not initialize the downloaded Android SDK.");
+            return;
+        }
+        RPCManager::get().hasInitializedRPC = true;
+        updateAndroidPresence(RPCManager::get().currentOptions);
+    });
+    return;
 #elif defined(DRPC_ANDROID_NO_PRESENCE)
     geode::log::warn("Discord Rich Presence is disabled in this non-Android build target.");
 #else
