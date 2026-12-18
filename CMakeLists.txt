@@ -91,8 +91,12 @@ if (ANDROID)
         message(WARNING "Android Rich Presence explicitly disabled.")
     endif()
 else()
-    CPMAddPackage("gh:EclipseMenu/discord-presence#3b50b08")
-    target_link_libraries(${PROJECT_NAME} discord-rpc)
+    # This project currently targets the official Geode Android loader package.
+    # Do not fetch the legacy desktop-only discord-presence dependency in CI:
+    # it is unavailable to unauthenticated GitHub runners and is not used by
+    # the Android Social SDK implementation.
+    target_compile_definitions(${PROJECT_NAME} PRIVATE DRPC_ANDROID_NO_PRESENCE=1)
+    message(STATUS "Desktop Rich Presence disabled; Android builds use the bundled Discord Social SDK.")
 endif()
 
 setup_geode_mod(${PROJECT_NAME} EXTERNALS ninxout.champions:1.0.0-alpha.1)
