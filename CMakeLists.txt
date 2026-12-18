@@ -10,6 +10,9 @@ file(GLOB_RECURSE SOURCES
     src/*.cpp
 )
 
+# The bridge is built separately and loaded with dlopen().
+list(REMOVE_ITEM SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/managers/DiscordBridge.cpp")
+
 add_library(${PROJECT_NAME} SHARED ${SOURCES})
 
 if (NOT DEFINED ENV{GEODE_SDK})
@@ -23,7 +26,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE src/)
 add_subdirectory($ENV{GEODE_SDK} ${CMAKE_CURRENT_BINARY_DIR}/geode)
 
 # Discord Social SDK 1.10+ supports unauthenticated Rich Presence on Android.
-# The SDK is bundled inside the .geode package and loaded through its RUNPATH.
+# The mod stages the bundled SDK and bridge in Geode's private runtime directory.
 if (ANDROID)
     option(DRPC_ENABLE_ANDROID_SOCIAL_SDK "Enable Discord Social SDK for Android" ON)
 
