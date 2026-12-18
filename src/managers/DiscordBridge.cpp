@@ -40,12 +40,25 @@ extern "C" DRPC_BRIDGE_EXPORT bool drpc_bridge_initialize(
     if (s_client) return true;
     if (!applicationId || !*applicationId) return false;
 
+    if (logCallback) logCallback("Discord bridge: initialization entered.", 2);
     const auto sdkMajor = discordpp::Client::GetVersionMajor();
     const auto sdkMinor = discordpp::Client::GetVersionMinor();
-    if (sdkMajor < 1 || (sdkMajor == 1 && sdkMinor < 10)) return false;
+    const auto sdkPatch = discordpp::Client::GetVersionPatch();
+    const auto sdkHash = discordpp::Client::GetVersionHash();
+    if (logCallback) {
+        const auto version = std::to_string(sdkMajor) + "." +
+            std::to_string(sdkMinor) + "." + std::to_string(sdkPatch);
+        logCallback(("Discord bridge: native SDK version " + version +
+            " (commit " + sdkHash + ").").c_str(), 2);
+    }
+    if (sdkMajor < 1 || (sdkMajor == 1 && sdkMinor < 10)) {
+        if (logCallback) logCallback("Discord bridge: SDK 1.10+ is required for Android RPC.", 4);
+        return false;
+    }
 
     s_dispatch = dispatch;
     s_log = logCallback;
+    if (s_log) s_log("Discord bridge: installing SDK synchronization executor.", 2);
     discordpp::SetSynchronizationContext([](std::function<void()> task) {
         if (!s_dispatch) {
             task();
@@ -65,9 +78,10 @@ extern "C" DRPC_BRIDGE_EXPORT bool drpc_bridge_initialize(
     });
 
     try {
+        if (s_log) s_log("Discord bridge: constructing native SDK client.", 2);
         s_client = std::make_shared<discordpp::Client>();
-        // Discord recommends registering the SDK logger immediately after
-        // constructing the client so initialization failures are observable.
+        if (s_log) s_log("Discord bridge: native SDK client constructed.", 2);
+        // Register immediately after construction to capture SDK diagnostics.
         s_client->AddLogCallback(
             [](std::string message, discordpp::LoggingSeverity severity) {
                 if (!s_dispatch || !s_log) return;
@@ -79,14 +93,16 @@ extern "C" DRPC_BRIDGE_EXPORT bool drpc_bridge_initialize(
             },
             discordpp::LoggingSeverity::Verbose
         );
+        if (s_log) s_log("Discord bridge: assigning Discord Application ID.", 2);
         s_client->SetApplicationId(std::stoull(applicationId));
-        if (s_log) {
-            const auto version = std::to_string(discordpp::Client::GetVersionMajor()) + "." +
-                std::to_string(discordpp::Client::GetVersionMinor()) + "." +
-                std::to_string(discordpp::Client::GetVersionPatch());
-            s_log(("Discord Social SDK version: " + version).c_str(), 2);
-        }
+        if (s_log) s_log("Discord bridge: Application ID assigned; native initialization finished.", 2);
+    } catch (const std::exception& error) {
+        if (s_log) s_log((std::string("Discord bridge: C++ exception during initialization: ") +
+            error.what()).c_str(), 4);
+        s_client.reset();
+        return false;
     } catch (...) {
+        if (s_log) s_log("Discord bridge: unknown C++ exception during initialization.", 4);
         s_client.reset();
         return false;
     }
@@ -157,7 +173,14 @@ extern "C" DRPC_BRIDGE_EXPORT bool drpc_bridge_update_presence(
         activity.AddButton(std::move(button));
     }
 
-    s_client->UpdateRichPresence(std::move(activity), [](discordpp::ClientResult) {});
+    s_client->UpdateRichPresence(std::move(activity), [](discordpp::ClientResult result) {
+        if (!s_log) return;
+        if (result.Successful()) {
+            s_log("Rich Presence update accepted by Discord Social SDK.", 2);
+        } else {
+            s_log("Rich Presence update failed inside Discord Social SDK.", 4);
+        }
+    });
     return true;
 }
 
