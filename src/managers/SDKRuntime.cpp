@@ -3,10 +3,12 @@
 #include <Geode/Geode.hpp>
 #include <Geode/utils/async.hpp>
 #include <Geode/utils/web.hpp>
+#include <Geode/utils/crypto.hpp>
 
 #include <filesystem>
 #include <fstream>
 #include <array>
+#include <span>
 #include <memory>
 
 using namespace geode;
@@ -19,6 +21,8 @@ namespace {
 
     constexpr uintmax_t SDK_LIBRARY_SIZE = 14635384;
     constexpr uintmax_t SDK_AAR_SIZE = 30196368;
+    constexpr char SDK_LIBRARY_SHA256[] = "e37ceba78a5b102c99bb2dc635814d646966a872e1f9ba22c16c2fbee902ea37";
+    constexpr char SDK_AAR_SHA256[] = "4001d396ee59ee5883440811c965993e63b0c4b7c0010f0d164b84e8508ed978";
 
     async::TaskHolder<utils::web::WebResponse> s_downloadTask;
     bool s_downloadInProgress = false;
@@ -27,36 +31,30 @@ namespace {
         return std::filesystem::path(Mod::get()->getConfigDir().string()) / "discord-sdk";
     }
 
-    bool validFile(const std::filesystem::path& path, uintmax_t expectedSize) {
+    bool hashMatches(std::span<uint8_t const> bytes, const char* expected) {
+        return geode::sha256(bytes).toString() == expected;
+    }
+
+    bool validFile(const std::filesystem::path& path, uintmax_t expectedSize, const char* expectedHash) {
         std::error_code error;
         if (!std::filesystem::is_regular_file(path, error) || error) return false;
         const auto size = std::filesystem::file_size(path, error);
         if (error || size != expectedSize) return false;
-
         std::ifstream input(path, std::ios::binary);
-        std::array<unsigned char, 4> magic{};
-        input.read(reinterpret_cast<char*>(magic.data()), magic.size());
-        if (input.gcount() != static_cast<std::streamsize>(magic.size())) return false;
-
-        if (path.extension() == ".aar") {
-            return magic[0] == 0x50 && magic[1] == 0x4b;
-        }
-        return magic[0] == 0x7f && magic[1] == 'E' &&
-               magic[2] == 'L' && magic[3] == 'F';
+        std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+        return input.eof() && bytes.size() == expectedSize && hashMatches(bytes, expectedHash);
     }
-
     bool writeResponse(utils::web::WebResponse const& response,
                        std::filesystem::path const& destination,
-                       uintmax_t expectedSize) {
+                       uintmax_t expectedSize, const char* expectedHash) {
         if (response.code() != 200) {
             log::error("Discord SDK download failed with HTTP status {}.", response.code());
             return false;
         }
 
         const auto& bytes = response.data();
-        if (bytes.size() != expectedSize) {
-            log::error("Discord SDK download has an unexpected size ({} bytes; expected {}).",
-                       bytes.size(), expectedSize);
+        if (bytes.size() != expectedSize || !hashMatches(bytes, expectedHash)) {
+            log::error("Discord SDK download failed size or SHA-256 verification.");
             return false;
         }
 
@@ -86,7 +84,7 @@ namespace {
             std::filesystem::remove(temporary, error);
             return false;
         }
-        return validFile(destination, expectedSize);
+        return validFile(destination, expectedSize, expectedHash);
     }
 
     void finish(std::function<void(bool)> callback, bool success) {
@@ -99,7 +97,7 @@ namespace {
         s_downloadTask.spawn(
             utils::web::WebRequest().get(SDK_LIBRARY_URL),
             [destination, callback = std::move(callback)](utils::web::WebResponse response) mutable {
-                if (!writeResponse(response, destination, SDK_LIBRARY_SIZE)) {
+                if (!writeResponse(response, destination, SDK_LIBRARY_SIZE, SDK_LIBRARY_SHA256)) {
                     FLAlertLayer::create(
                         "Discord SDK Download Failed",
                         "The native Discord SDK could not be downloaded. Rich Presence will remain disabled.",
@@ -119,7 +117,7 @@ namespace {
         s_downloadTask.spawn(
             utils::web::WebRequest().get(SDK_AAR_URL),
             [destination, callback = std::move(callback)](utils::web::WebResponse response) mutable {
-                if (!writeResponse(response, destination, SDK_AAR_SIZE)) {
+                if (!writeResponse(response, destination, SDK_AAR_SIZE, SDK_AAR_SHA256)) {
                     FLAlertLayer::create(
                         "Discord SDK Download Failed",
                         "The Android SDK package could not be downloaded. Rich Presence will remain disabled.",
@@ -150,7 +148,8 @@ void ensureDiscordSDKRuntime(std::function<void(bool)> callback) {
 
     const auto aar = directory / "discord_partner_sdk.aar";
     const auto library = directory / "libdiscord_partner_sdk.so";
-    if (validFile(aar, SDK_AAR_SIZE) && validFile(library, SDK_LIBRARY_SIZE)) {
+    if (validFile(aar, SDK_AAR_SIZE, SDK_AAR_SHA256) &&
+        validFile(library, SDK_LIBRARY_SIZE, SDK_LIBRARY_SHA256)) {
         finish(std::move(callback), true);
         return;
     }
