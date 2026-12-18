@@ -36,5 +36,10 @@
 			"type": "bool",
 			"default": true
 		}
+	},
+	"resources": {
+		"files": [
+			"resources/libdiscord_partner_sdk.so"
+		]
 	}
 }
