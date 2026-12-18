@@ -125,6 +125,12 @@ namespace {
 
         if (!s_initialize(APPLICATION_ID, dispatchDiscordTask, logDiscordSdkMessage)) {
             geode::log::error("Discord Social SDK initialization failed. Verify SDK version and Discord installation.");
+            dlclose(s_bridgeHandle);
+            s_bridgeHandle = nullptr;
+            s_initialize = nullptr;
+            s_runCallbacks = nullptr;
+            s_updatePresence = nullptr;
+            s_clearPresence = nullptr;
             return false;
         }
         s_bridgeInitialized = true;
