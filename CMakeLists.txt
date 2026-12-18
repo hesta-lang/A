@@ -61,17 +61,17 @@ if (ANDROID)
         # The SDK library is intentionally not bundled. The mod downloads the
         # matching ARM64 runtime into its private config directory on first launch.
         # The bridge is bundled and resolves the downloaded SDK through $ORIGIN.
-        add_library(discord_partner_sdk SHARED IMPORTED)
-        set_target_properties(discord_partner_sdk PROPERTIES
-            IMPORTED_LOCATION "${DISCORD_SOCIAL_SDK_LIBRARY}"
-            IMPORTED_SONAME "libdiscord_partner_sdk.so")
-
         add_library(discord_rpc_bridge SHARED src/managers/DiscordBridge.cpp)
         target_include_directories(discord_rpc_bridge PRIVATE
             src/managers
             "${DISCORD_SOCIAL_SDK_ROOT}/include")
-        target_link_libraries(discord_rpc_bridge PRIVATE discord_partner_sdk)
-        target_link_options(discord_rpc_bridge PRIVATE "-Wl,-rpath,$ORIGIN")
+        # Keep SDK symbols unresolved in the bridge. The mod loads the downloaded
+        # Android SDK with RTLD_GLOBAL before loading this bridge, so the Android
+        # linker resolves these symbols at runtime instead of linking the SDK here.
+        target_link_options(discord_rpc_bridge PRIVATE
+            "-Wl,--allow-shlib-undefined"
+            "-Wl,-rpath,$ORIGIN"
+        )
         set_target_properties(discord_rpc_bridge PROPERTIES OUTPUT_NAME "discord_rpc_bridge")
         add_custom_command(TARGET discord_rpc_bridge POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
