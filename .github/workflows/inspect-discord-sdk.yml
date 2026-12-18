@@ -3,7 +3,7 @@ name: Inspect Discord Social SDK (Android ARM64)
 on:
   workflow_dispatch:
   push:
-    branches: ["main"]
+    branches: ["main", "android64-geode-6-discord-rpc"]
     paths:
       - ".github/workflows/inspect-discord-sdk.yml"
       - "external/discord-social-sdk/include/**"
