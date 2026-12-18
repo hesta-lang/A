@@ -76,7 +76,7 @@ if (ANDROID)
             src/managers
             "${DISCORD_SOCIAL_SDK_ROOT}/include")
         target_link_libraries(discord_rpc_bridge PRIVATE discord_partner_sdk)
-        target_link_options(discord_rpc_bridge PRIVATE "-Wl,-rpath,\$ORIGIN")
+        target_link_options(discord_rpc_bridge PRIVATE "-Wl,-rpath,$ORIGIN")
         set_target_properties(discord_rpc_bridge PROPERTIES OUTPUT_NAME "discord_rpc_bridge")
         add_custom_command(TARGET discord_rpc_bridge POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
