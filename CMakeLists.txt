@@ -69,6 +69,11 @@ if (ANDROID)
         # Android SDK with RTLD_GLOBAL before loading this bridge, so the Android
         # linker resolves these symbols at runtime instead of linking the SDK here.
         target_link_options(discord_rpc_bridge PRIVATE
+            # DiscordBridge.cpp intentionally imports the Social SDK C ABI.
+            # Those symbols are supplied by the separately dlopen()'d SDK
+            # (RTLD_GLOBAL) before this bridge is loaded. They originate from
+            # object files, so --allow-shlib-undefined alone is insufficient.
+            "-Wl,--unresolved-symbols=ignore-all"
             "-Wl,--allow-shlib-undefined"
             "-Wl,-rpath,$ORIGIN"
         )
