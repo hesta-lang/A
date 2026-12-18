@@ -21,7 +21,7 @@ using namespace geode::log;
 namespace {
     constexpr const char* APPLICATION_ID = "1563310668881334374";
 
-    using InitializeFn = bool (*)(const char*, DrpcBridgeDispatch);
+    using InitializeFn = bool (*)(const char*, DrpcBridgeDispatch, DrpcBridgeLog);
     using RunCallbacksFn = void (*)();
     using UpdatePresenceFn = bool (*)(
         const char*, const char*, const char*, const char*, const char*, const char*,
@@ -30,6 +30,7 @@ namespace {
     using ClearPresenceFn = void (*)();
 
     void* s_bridgeHandle = nullptr;
+    bool s_bridgeInitialized = false;
     InitializeFn s_initialize = nullptr;
     RunCallbacksFn s_runCallbacks = nullptr;
     UpdatePresenceFn s_updatePresence = nullptr;
@@ -39,6 +40,25 @@ namespace {
         geode::queueInMainThread([task, context] {
             if (task) task(context);
         });
+    }
+
+    void logDiscordSdkMessage(const char* message, int severity) {
+        if (!message) return;
+        switch (severity) {
+            case 1:
+            case 2:
+                geode::log::info("Discord SDK: {}", message);
+                break;
+            case 3:
+                geode::log::warn("Discord SDK: {}", message);
+                break;
+            case 4:
+                geode::log::error("Discord SDK: {}", message);
+                break;
+            default:
+                geode::log::debug("Discord SDK: {}", message);
+                break;
+        }
     }
 
     template <typename T>
@@ -52,7 +72,7 @@ namespace {
     }
 
     bool loadAndroidDiscordBridge() {
-        if (s_bridgeHandle) return true;
+        if (s_bridgeHandle) return s_bridgeInitialized;
 
         namespace fs = std::filesystem;
         const auto resources = geode::Mod::get()->getResourcesDir();
@@ -101,10 +121,11 @@ namespace {
             return false;
         }
 
-        if (!s_initialize(APPLICATION_ID, dispatchDiscordTask)) {
+        if (!s_initialize(APPLICATION_ID, dispatchDiscordTask, logDiscordSdkMessage)) {
             geode::log::error("Discord Social SDK initialization failed. Verify SDK version and Discord installation.");
             return false;
         }
+        s_bridgeInitialized = true;
         geode::log::info("Discord Social SDK bridge loaded from the .geode package.");
         return true;
     }
@@ -180,10 +201,16 @@ namespace {
 void RPCManager::initRPC() {
     if (hasInitializedRPC) return;
 #if defined(DRPC_ANDROID_SOCIAL_SDK)
+    // The SDK may enqueue synchronization work during initialization.
+    // Ensure the per-frame callback pump exists before creating the client.
+    startDiscordCallbackPump();
+    if (!s_callbackPump) {
+        geode::log::error("Discord RPC: callback pump unavailable; SDK initialization skipped.");
+        return;
+    }
     if (!loadAndroidDiscordBridge()) {
         geode::log::error("Discord Rich Presence could not initialize its bundled Android SDK.");
-    } else {
-        startDiscordCallbackPump();
+        return;
     }
 #elif defined(DRPC_ANDROID_NO_PRESENCE)
     geode::log::warn("Discord Rich Presence is disabled because the Android SDK was not included.");
