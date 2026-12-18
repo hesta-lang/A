@@ -13,7 +13,9 @@
 
 using namespace geode::log;
 
+#if !defined(DRPC_ANDROID_SOCIAL_SDK)
 #define APPLICATION_ID "1563310668881334374"
+#endif
 
 #if defined(DRPC_ANDROID_SOCIAL_SDK)
 namespace {
