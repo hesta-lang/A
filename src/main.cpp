@@ -1,4 +1,7 @@
 #include <Geode/Geode.hpp>
+#if defined(GEODE_IS_ANDROID)
+#include <Geode/modify/MenuLayer.hpp>
+#endif
 #include <managers/RPCManager.hpp>
 #include <managers/Observer.hpp>
 
