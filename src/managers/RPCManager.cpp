@@ -226,6 +226,11 @@ void RPCManager::initRPC() {
         .initialize();
 #endif
     hasInitializedRPC = true;
+#if defined(DRPC_ANDROID_SOCIAL_SDK)
+    // Presence updates observed during the loading screen were cached.
+    // Send the latest one only after the SDK is fully initialized.
+    updateAndroidPresence(currentOptions);
+#endif
 }
 
 void RPCManager::clearRPC() {
@@ -239,9 +244,12 @@ void RPCManager::clearRPC() {
 }
 
 void RPCManager::setRPC(RPCOptions options) {
+#if defined(DRPC_ANDROID_SOCIAL_SDK)
     if (options == currentOptions) return;
     currentOptions = options;
-#if defined(DRPC_ANDROID_SOCIAL_SDK)
+    // Observer can run while Geometry Dash is still loading. Cache its latest
+    // state without touching dlopen or Discord's SDK before initRPC().
+    if (!hasInitializedRPC) return;
     updateAndroidPresence(currentOptions);
 #elif defined(DRPC_ANDROID_NO_PRESENCE)
     return;
