@@ -39,7 +39,8 @@
 	},
 	"resources": {
 		"files": [
-			"resources/libdiscord_partner_sdk.so"
+			"resources/libdiscord_partner_sdk.so",
+			"resources/libdiscord_rpc_bridge.so"
 		]
 	}
 }
