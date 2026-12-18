@@ -26,11 +26,7 @@ add_subdirectory($ENV{GEODE_SDK} ${CMAKE_CURRENT_BINARY_DIR}/geode)
 # The SDK is bundled inside the .geode package and loaded through its RUNPATH.
 if (ANDROID)
     option(DRPC_ENABLE_ANDROID_SOCIAL_SDK "Enable Discord Social SDK for Android" ON)
-    option(DRPC_ANDROID_DIAGNOSTIC_INIT_ONLY "Only test SDK initialization; skip callbacks and presence" OFF)
-    option(DRPC_ANDROID_DIAGNOSTIC_CLIENT_CONSTRUCTOR "Run isolated Client-constructor test at mod startup" OFF)
 
-    # The NDK toolchain may expose the API level as ANDROID_PLATFORM
-    # (for example "android-24") rather than CMAKE_SYSTEM_VERSION.
     set(DRPC_ANDROID_API_LEVEL "")
     if (DEFINED ANDROID_PLATFORM)
         string(REGEX MATCH "[0-9]+$" DRPC_ANDROID_API_LEVEL "${ANDROID_PLATFORM}")
@@ -44,7 +40,7 @@ if (ANDROID)
     if (DRPC_ANDROID_API_LEVEL AND DRPC_ANDROID_API_LEVEL LESS 24)
         message(FATAL_ERROR "Discord Social SDK Android support requires Android 7.0 / API 24 or newer (detected API ${DRPC_ANDROID_API_LEVEL}).")
     elseif (NOT DRPC_ANDROID_API_LEVEL)
-        message(WARNING "Could not determine Android API level from the toolchain; relying on the workflow's -DANDROID_PLATFORM=android-24 setting.")
+        message(WARNING "Could not determine Android API level; relying on -DANDROID_PLATFORM=android-24.")
     endif()
 
     if (DRPC_ENABLE_ANDROID_SOCIAL_SDK)
@@ -56,12 +52,13 @@ if (ANDROID)
         if (NOT EXISTS "${DISCORD_SOCIAL_SDK_ROOT}/include/discordpp.h"
            OR NOT EXISTS "${DISCORD_SOCIAL_SDK_ROOT}/include/cdiscord.h"
            OR NOT EXISTS "${DISCORD_SOCIAL_SDK_LIBRARY}")
-            message(FATAL_ERROR "Discord Social SDK is enabled but its headers or ABI library are missing: ${DISCORD_SOCIAL_SDK_ROOT}")
+            message(FATAL_ERROR "Discord Social SDK headers or ABI library are missing: ${DISCORD_SOCIAL_SDK_ROOT}")
         endif()
 
-        # Geode packages project resources into the .geode archive. Keep a copy
-        # beside the mod's packaged resources so Android's linker can resolve
-        # the SDK dependency through the mod binary's relative RUNPATH.
+        # Geode extracts resources to its shared resources directory. Android
+        # cannot resolve a DT_NEEDED dependency there before the mod initializes.
+        # The mod stages both libraries in its private runtime directory and
+        # dlopens the bridge; the bridge resolves the adjacent SDK via $ORIGIN.
         file(MAKE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/resources")
         configure_file("${DISCORD_SOCIAL_SDK_LIBRARY}"
             "${CMAKE_CURRENT_SOURCE_DIR}/resources/libdiscord_partner_sdk.so" COPYONLY)
@@ -70,25 +67,25 @@ if (ANDROID)
         set_target_properties(discord_partner_sdk PROPERTIES
             IMPORTED_LOCATION "${DISCORD_SOCIAL_SDK_LIBRARY}"
             IMPORTED_SONAME "libdiscord_partner_sdk.so")
-        target_include_directories(${PROJECT_NAME} PRIVATE
-            "${DISCORD_SOCIAL_SDK_ROOT}/include")
-        target_link_libraries(${PROJECT_NAME} discord_partner_sdk)
-        target_link_options(${PROJECT_NAME} PRIVATE
-            "-Wl,-rpath,$ORIGIN/../../resources")
-        target_compile_definitions(${PROJECT_NAME} PRIVATE DRPC_ANDROID_SOCIAL_SDK=1)
 
-        if (DRPC_ANDROID_DIAGNOSTIC_INIT_ONLY)
-            target_compile_definitions(${PROJECT_NAME} PRIVATE DRPC_ANDROID_DIAGNOSTIC_INIT_ONLY=1)
-            message(WARNING "Diagnostic mode: callbacks and presence are disabled.")
-        endif()
-        if (DRPC_ANDROID_DIAGNOSTIC_CLIENT_CONSTRUCTOR)
-            target_compile_definitions(${PROJECT_NAME} PRIVATE DRPC_ANDROID_DIAGNOSTIC_CLIENT_CONSTRUCTOR=1)
-            message(WARNING "Diagnostic mode: isolated discordpp::Client constructor test.")
-        endif()
-        message(STATUS "Discord Social SDK enabled for Android ABI: ${ANDROID_ABI}")
+        add_library(discord_rpc_bridge SHARED src/managers/DiscordBridge.cpp)
+        target_include_directories(discord_rpc_bridge PRIVATE
+            src/managers
+            "${DISCORD_SOCIAL_SDK_ROOT}/include")
+        target_link_libraries(discord_rpc_bridge PRIVATE discord_partner_sdk)
+        target_link_options(discord_rpc_bridge PRIVATE "-Wl,-rpath,\$ORIGIN")
+        set_target_properties(discord_rpc_bridge PROPERTIES OUTPUT_NAME "discord_rpc_bridge")
+        add_custom_command(TARGET discord_rpc_bridge POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "$<TARGET_FILE:discord_rpc_bridge>"
+                "${CMAKE_CURRENT_SOURCE_DIR}/resources/libdiscord_rpc_bridge.so")
+        add_dependencies(${PROJECT_NAME} discord_rpc_bridge)
+
+        target_compile_definitions(${PROJECT_NAME} PRIVATE DRPC_ANDROID_SOCIAL_SDK=1)
+        message(STATUS "Discord Social SDK bridge enabled for Android ABI: ${ANDROID_ABI}")
     else()
         target_compile_definitions(${PROJECT_NAME} PRIVATE DRPC_ANDROID_NO_PRESENCE=1)
-        message(WARNING "Android Rich Presence explicitly disabled by DRPC_ENABLE_ANDROID_SOCIAL_SDK=OFF.")
+        message(WARNING "Android Rich Presence explicitly disabled.")
     endif()
 else()
     CPMAddPackage("gh:EclipseMenu/discord-presence#3b50b08")
