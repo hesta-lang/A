@@ -35,7 +35,7 @@ $on_mod(Loaded) {
 }
 
 #if defined(GEODE_IS_ANDROID)
-$modify(DiscordRPCMenuLayer, MenuLayer) {
+class $modify(DiscordRPCMenuLayer, MenuLayer) {
     bool init() {
         if (!MenuLayer::init()) return false;
 
