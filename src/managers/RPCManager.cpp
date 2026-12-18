@@ -1,11 +1,10 @@
 #include "RPCManager.hpp"
 
 #if defined(DRPC_ANDROID_SOCIAL_SDK)
-#define DISCORDPP_IMPLEMENTATION
-#include <discordpp.h>
-#include <memory>
-#include <optional>
-#include <string>
+#include "DiscordBridge.hpp"
+#include <dlfcn.h>
+#include <filesystem>
+#include <vector>
 #elif !defined(DRPC_ANDROID_NO_PRESENCE)
 #include <discord-rpc.hpp>
 #endif
@@ -14,15 +13,102 @@
 
 using namespace geode::log;
 
+#if !defined(DRPC_ANDROID_SOCIAL_SDK)
 #define APPLICATION_ID "1563310668881334374"
+#endif
 
 #if defined(DRPC_ANDROID_SOCIAL_SDK)
 namespace {
-    std::shared_ptr<discordpp::Client> s_discordClient;
+    constexpr const char* APPLICATION_ID = "1563310668881334374";
 
-    // Pump Discord's native event queue from Geode's game-thread scheduler.
-    // The scheduler retains the node after scheduleUpdate(), so it stays alive
-    // while the mod is loaded.
+    using InitializeFn = bool (*)(const char*, DrpcBridgeDispatch);
+    using RunCallbacksFn = void (*)();
+    using UpdatePresenceFn = bool (*)(
+        const char*, const char*, const char*, const char*, const char*, const char*,
+        int64_t, int64_t, const char*, int, int, const DrpcBridgeButton*, size_t
+    );
+    using ClearPresenceFn = void (*)();
+
+    void* s_bridgeHandle = nullptr;
+    InitializeFn s_initialize = nullptr;
+    RunCallbacksFn s_runCallbacks = nullptr;
+    UpdatePresenceFn s_updatePresence = nullptr;
+    ClearPresenceFn s_clearPresence = nullptr;
+
+    void dispatchDiscordTask(DrpcBridgeTask task, void* context) {
+        geode::queueInMainThread([task, context] {
+            if (task) task(context);
+        });
+    }
+
+    template <typename T>
+    bool loadBridgeSymbol(T& output, const char* name) {
+        output = reinterpret_cast<T>(dlsym(s_bridgeHandle, name));
+        if (!output) {
+            geode::log::error("Discord RPC bridge is missing symbol {}: {}", name, dlerror());
+            return false;
+        }
+        return true;
+    }
+
+    bool loadAndroidDiscordBridge() {
+        if (s_bridgeHandle) return true;
+
+        namespace fs = std::filesystem;
+        const auto resources = geode::Mod::get()->getResourcesDir();
+        const auto runtime = geode::Mod::get()->getTempDir();
+        const fs::path resourceDir(resources.string());
+        const fs::path runtimeDir(runtime.string());
+
+        std::error_code error;
+        fs::create_directories(runtimeDir, error);
+        if (error) {
+            geode::log::error("Discord RPC: cannot create private runtime directory: {}", error.message());
+            return false;
+        }
+
+        for (const auto* filename : {
+            "libdiscord_partner_sdk.so",
+            "libdiscord_rpc_bridge.so"
+        }) {
+            const auto source = resourceDir / filename;
+            const auto destination = runtimeDir / filename;
+            if (!fs::exists(source)) {
+                geode::log::error("Discord RPC: packaged resource is missing: {}", source.string());
+                return false;
+            }
+            fs::copy_file(source, destination, fs::copy_options::overwrite_existing, error);
+            if (error) {
+                geode::log::error("Discord RPC: failed to stage {}: {}", filename, error.message());
+                return false;
+            }
+        }
+
+        const auto bridgePath = (runtimeDir / "libdiscord_rpc_bridge.so").string();
+        dlerror();
+        s_bridgeHandle = dlopen(bridgePath.c_str(), RTLD_NOW | RTLD_LOCAL);
+        if (!s_bridgeHandle) {
+            geode::log::error("Discord RPC: dlopen failed for {}: {}", bridgePath, dlerror());
+            return false;
+        }
+
+        if (!loadBridgeSymbol(s_initialize, "drpc_bridge_initialize") ||
+            !loadBridgeSymbol(s_runCallbacks, "drpc_bridge_run_callbacks") ||
+            !loadBridgeSymbol(s_updatePresence, "drpc_bridge_update_presence") ||
+            !loadBridgeSymbol(s_clearPresence, "drpc_bridge_clear_presence")) {
+            dlclose(s_bridgeHandle);
+            s_bridgeHandle = nullptr;
+            return false;
+        }
+
+        if (!s_initialize(APPLICATION_ID, dispatchDiscordTask)) {
+            geode::log::error("Discord Social SDK initialization failed. Verify SDK version and Discord installation.");
+            return false;
+        }
+        geode::log::info("Discord Social SDK bridge loaded from the .geode package.");
+        return true;
+    }
+
     class DiscordCallbackPump final : public cocos2d::CCNode {
     public:
         static DiscordCallbackPump* create() {
@@ -37,7 +123,7 @@ namespace {
         }
 
         void update(float) override {
-            discordpp::RunCallbacks();
+            if (s_runCallbacks) s_runCallbacks();
         }
     };
 
@@ -47,77 +133,46 @@ namespace {
         if (!s_callbackPump) {
             s_callbackPump = DiscordCallbackPump::create();
             if (!s_callbackPump) {
-                geode::log::error("Discord Social SDK: failed to create callback pump.");
+                geode::log::error("Discord RPC: failed to create callback pump.");
             }
         }
     }
 
-    // The Social SDK can dispatch work from native worker threads. Geode/Cocos
-    // objects must only be touched from the game thread, so route SDK tasks
-    // through Geode's main-thread queue before constructing the Client.
-    void configureDiscordSdkThreading() {
-        discordpp::SetSynchronizationContext([](std::function<void()> task) {
-            geode::queueInMainThread([task = std::move(task)]() mutable {
-                task();
-            });
-        });
-    }
-
-    void initializeAndroidDiscordClient() {
-        if (s_discordClient) return;
-        configureDiscordSdkThreading();
-        s_discordClient = std::make_shared<discordpp::Client>();
-        s_discordClient->SetApplicationId(std::stoull(APPLICATION_ID));
-        geode::log::info("Discord Social SDK: native client constructed.");
-#if !defined(DRPC_ANDROID_DIAGNOSTIC_INIT_ONLY)
-        startDiscordCallbackPump();
-#endif
-    }
-
     void updateAndroidPresence(const RPCOptions& options) {
-        initializeAndroidDiscordClient();
-#if defined(DRPC_ANDROID_DIAGNOSTIC_INIT_ONLY)
-        geode::log::info("Discord Social SDK diagnostic mode: skipping UpdateRichPresence.");
-        return;
-#endif
+        if (!loadAndroidDiscordBridge()) return;
 
-        discordpp::Activity activity;
-        activity.SetType(discordpp::ActivityTypes::Playing);
-        activity.SetName("Geometry Dash");
+        const auto state = options.state.empty()
+            ? RPCManager::get().defaultState : options.state;
+        const auto details = options.details.empty()
+            ? std::string("Playing Geometry Dash") : options.details;
 
-        const auto state = options.state.empty() ? RPCManager::get().defaultState : options.state;
-        activity.SetState(state.empty() ? "Playing Geometry Dash" : state);
-        // Always provide a visible details line, even when the current game hook
-        // has not supplied a more specific activity description yet.
-        activity.SetDetails(options.details.empty() ? "Playing Geometry Dash" : options.details);
-        geode::log::info("Discord Social SDK: sending activity name='Geometry Dash', details='{}', state='{}'.",
-            options.details.empty() ? "Playing Geometry Dash" : options.details,
-            state.empty() ? "Playing Geometry Dash" : state);
-
-        // Do not send the legacy mod's asset keys through the Android Social SDK.
-        // Keys such as "gd-large" and difficulty names belong to the original RPC
-        // application and may not exist in the user's Discord application. An
-        // invalid custom asset can suppress the expected application-icon fallback.
-        // With no ActivityAssets set, Discord uses this Application ID's app icon.
-
-        if (options.startTimestamp != 0 || options.endTimestamp != 0) {
-            discordpp::ActivityTimestamps timestamps;
-            if (options.startTimestamp != 0) timestamps.SetStart(options.startTimestamp);
-            if (options.endTimestamp != 0) timestamps.SetEnd(options.endTimestamp);
-            activity.SetTimestamps(timestamps);
+        std::vector<DrpcBridgeButton> buttons;
+        buttons.reserve(options.buttons.size());
+        for (const auto& button : options.buttons) {
+            buttons.push_back({button.title.c_str(), button.url.c_str()});
         }
 
-        s_discordClient->UpdateRichPresence(std::move(activity),
-            [](discordpp::ClientResult result) {
-                if (result.Successful()) {
-                    geode::log::info("Discord Social SDK: Rich Presence updated.");
-                } else {
-                    geode::log::warn("Discord Social SDK: Rich Presence update failed: {}",
-                        result.Error());
-                }
-            });
-        // DiscordCallbackPump processes asynchronous SDK callbacks each frame
-        // on the game thread; do not call RunCallbacks only once here.
+        const auto startTimestamp = options.startTimestamp != 0
+            ? options.startTimestamp
+            : static_cast<int64_t>(RPCManager::get().startTime);
+
+        if (!s_updatePresence(
+            state.empty() ? "Playing Geometry Dash" : state.c_str(),
+            details.c_str(),
+            options.largeImage.c_str(),
+            options.largeImageText.c_str(),
+            options.smallImage.c_str(),
+            options.smallImageText.c_str(),
+            startTimestamp,
+            options.endTimestamp,
+            options.partyID.c_str(),
+            options.partySize,
+            options.maxPartySize,
+            buttons.data(),
+            buttons.size()
+        )) {
+            geode::log::warn("Discord Social SDK rejected the Rich Presence update.");
+        }
     }
 }
 #endif
@@ -125,33 +180,13 @@ namespace {
 void RPCManager::initRPC() {
     if (hasInitializedRPC) return;
 #if defined(DRPC_ANDROID_SOCIAL_SDK)
-#if defined(DRPC_ANDROID_DIAGNOSTIC_CLIENT_CONSTRUCTOR)
-    // Isolated crash-location test with the SDK synchronization context configured
-    // first, matching the order used by normal Android client initialization.
-    geode::log::warn("DRPC_DIAG_STAGE_0: entering sync-context-plus-constructor test.");
-    geode::log::warn("DRPC_DIAG_STAGE_1: before configuring Discord SDK synchronization context.");
-    configureDiscordSdkThreading();
-    geode::log::warn("DRPC_DIAG_STAGE_2: synchronization context configured.");
-    geode::log::warn("DRPC_DIAG_STAGE_3: immediately before discordpp::Client constructor.");
-    s_discordClient = std::make_shared<discordpp::Client>();
-    geode::log::warn("DRPC_DIAG_STAGE_4: discordpp::Client constructor returned successfully.");
-    // Keep the client alive; avoid testing its destructor in this run.
-    hasInitializedRPC = true;
-#elif defined(DRPC_ANDROID_DIAGNOSTIC_INIT_ONLY)
-    // Safe diagnostic mode: do not call into the Android Discord SDK.
-    geode::log::warn("Discord Social SDK diagnostic: native SDK calls disabled.");
-    hasInitializedRPC = true;
-#else
-    // Delay native client construction until the first presence update.
-    geode::log::info("Discord Social SDK: Android RPC deferred until first presence update.");
-    hasInitializedRPC = true;
-#endif
+    if (!loadAndroidDiscordBridge()) {
+        geode::log::error("Discord Rich Presence could not initialize its bundled Android SDK.");
+    } else {
+        startDiscordCallbackPump();
+    }
 #elif defined(DRPC_ANDROID_NO_PRESENCE)
-    geode::log::warn(
-        "Discord Rich Presence: SDK files are missing from external/discord-social-sdk; "
-        "Android presence is disabled."
-    );
-    hasInitializedRPC = true;
+    geode::log::warn("Discord Rich Presence is disabled because the Android SDK was not included.");
 #else
     discord::RPCManager::get()
         .setClientID(APPLICATION_ID)
@@ -162,20 +197,13 @@ void RPCManager::initRPC() {
             geode::log::error("disconnected with error code {} - message: {}", errcode, message);
         })
         .initialize();
-    hasInitializedRPC = true;
 #endif
+    hasInitializedRPC = true;
 }
 
 void RPCManager::clearRPC() {
 #if defined(DRPC_ANDROID_SOCIAL_SDK)
-#if defined(DRPC_ANDROID_DIAGNOSTIC_INIT_ONLY) || defined(DRPC_ANDROID_DIAGNOSTIC_CLIENT_CONSTRUCTOR)
-    currentOptions = RPCOptions{};
-    return;
-#else
-    if (s_discordClient) {
-        s_discordClient->ClearRichPresence();
-    }
-#endif
+    if (s_clearPresence) s_clearPresence();
 #elif defined(DRPC_ANDROID_NO_PRESENCE)
     currentOptions = RPCOptions{};
 #else
@@ -187,14 +215,8 @@ void RPCManager::setRPC(RPCOptions options) {
     if (options == currentOptions) return;
     currentOptions = options;
 #if defined(DRPC_ANDROID_SOCIAL_SDK)
-#if defined(DRPC_ANDROID_DIAGNOSTIC_INIT_ONLY) || defined(DRPC_ANDROID_DIAGNOSTIC_CLIENT_CONSTRUCTOR)
-    geode::log::info("Discord Social SDK diagnostic: presence update skipped.");
-    return;
-#else
     updateAndroidPresence(currentOptions);
-#endif
 #elif defined(DRPC_ANDROID_NO_PRESENCE)
-    // Presence stays disabled until the extracted SDK is added to this repository.
     return;
 #else
     auto& presence = discord::Presence::get();

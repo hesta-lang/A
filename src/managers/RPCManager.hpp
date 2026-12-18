@@ -1,5 +1,6 @@
 #pragma once
 #include <Geode/Geode.hpp>
+#include <ctime>
 
 enum LevelDifficulty {
     NA,
@@ -70,7 +71,7 @@ class RPCManager {
 protected:
     bool hasInitializedRPC = false;
     RPCOptions currentOptions;
-    RPCManager() {}
+    RPCManager() : startTime(std::time(nullptr)) {}
 public:
     static RPCManager& get() {
         static RPCManager instance;
