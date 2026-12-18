@@ -11,6 +11,19 @@
 namespace {
     std::shared_ptr<discordpp::Client> s_client;
     DrpcBridgeDispatch s_dispatch = nullptr;
+    DrpcBridgeLog s_log = nullptr;
+
+    struct BridgeLogPayload {
+        std::string message;
+        int severity;
+    };
+
+    void deliverBridgeLog(void* context) {
+        std::unique_ptr<BridgeLogPayload> payload(
+            static_cast<BridgeLogPayload*>(context)
+        );
+        if (s_log) s_log(payload->message.c_str(), payload->severity);
+    }
 
     bool isImageUrl(const char* value) {
         if (!value || !*value) return false;
@@ -21,7 +34,8 @@ namespace {
 
 extern "C" DRPC_BRIDGE_EXPORT bool drpc_bridge_initialize(
     const char* applicationId,
-    DrpcBridgeDispatch dispatch
+    DrpcBridgeDispatch dispatch,
+    DrpcBridgeLog logCallback
 ) {
     if (s_client) return true;
     if (!applicationId || !*applicationId) return false;
@@ -31,6 +45,7 @@ extern "C" DRPC_BRIDGE_EXPORT bool drpc_bridge_initialize(
     if (sdkMajor < 1 || (sdkMajor == 1 && sdkMinor < 10)) return false;
 
     s_dispatch = dispatch;
+    s_log = logCallback;
     discordpp::SetSynchronizationContext([](std::function<void()> task) {
         if (!s_dispatch) {
             task();
@@ -51,7 +66,26 @@ extern "C" DRPC_BRIDGE_EXPORT bool drpc_bridge_initialize(
 
     try {
         s_client = std::make_shared<discordpp::Client>();
+        // Discord recommends registering the SDK logger immediately after
+        // constructing the client so initialization failures are observable.
+        s_client->AddLogCallback(
+            [](std::string message, discordpp::LoggingSeverity severity) {
+                if (!s_dispatch || !s_log) return;
+                auto* payload = new BridgeLogPayload{
+                    std::move(message),
+                    static_cast<int>(severity)
+                };
+                s_dispatch(deliverBridgeLog, payload);
+            },
+            discordpp::LoggingSeverity::Verbose
+        );
         s_client->SetApplicationId(std::stoull(applicationId));
+        if (s_log) {
+            const auto version = std::to_string(discordpp::Client::GetVersionMajor()) + "." +
+                std::to_string(discordpp::Client::GetVersionMinor()) + "." +
+                std::to_string(discordpp::Client::GetVersionPatch());
+            s_log(("Discord Social SDK version: " + version).c_str(), 2);
+        }
     } catch (...) {
         s_client.reset();
         return false;
