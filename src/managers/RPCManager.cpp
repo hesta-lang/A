@@ -30,6 +30,7 @@ namespace {
     );
     using ClearPresenceFn = void (*)();
 
+    void* s_sdkHandle = nullptr;
     void* s_bridgeHandle = nullptr;
     bool s_bridgeInitialized = false;
     InitializeFn s_initialize = nullptr;
@@ -92,6 +93,20 @@ namespace {
         if (!fs::is_regular_file(sdkPath)) {
             geode::log::error("Discord RPC: downloaded native SDK is missing: {}", sdkPath.string());
             return false;
+        }
+
+        // Load the downloaded SDK first and publish its symbols globally. The
+        // bridge intentionally has no DT_NEEDED entry for this SDK; its imports
+        // are resolved by Android's dynamic linker from this global handle.
+        if (!s_sdkHandle) {
+            dlerror();
+            s_sdkHandle = dlopen(sdkPath.c_str(), RTLD_NOW | RTLD_GLOBAL);
+            if (!s_sdkHandle) {
+                geode::log::error("Discord RPC: failed to load downloaded SDK {}: {}",
+                    sdkPath.string(), dlerror());
+                return false;
+            }
+            geode::log::info("Discord RPC: downloaded Discord Social SDK loaded globally.");
         }
 
         const auto bridgeSource = resourceDir / "libdiscord_rpc_bridge.so";
