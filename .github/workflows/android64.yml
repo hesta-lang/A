@@ -45,25 +45,37 @@ jobs:
           echo "file=$file" >> "$GITHUB_OUTPUT"
           echo "Generated: $file"
 
-      - name: Verify SDK is bundled and linked
+      - name: Verify SDK and bridge are bundled and linked
         shell: bash
         run: |
           set -euo pipefail
           package="${{ steps.artifact.outputs.file }}"
           unzip -l "$package"
           entries="$(unzip -Z1 "$package")"
-          printf '%s\n' "$entries" | grep -F 'libdiscord_partner_sdk.so'
-          mod_entry="$(printf '%s\n' "$entries" | grep -F '.android64.so' | head -n 1)"
-          if [ -z "$mod_entry" ]; then
-            echo "Android64 mod binary was not found in the .geode package."
+          sdk_entry="$(printf '%s\\n' "$entries" | grep -F 'libdiscord_partner_sdk.so' | head -n 1)"
+          bridge_entry="$(printf '%s\\n' "$entries" | grep -F 'libdiscord_rpc_bridge.so' | head -n 1)"
+          mod_entry="$(printf '%s\\n' "$entries" | grep -F '.android64.so' | head -n 1)"
+          test -n "$sdk_entry"
+          test -n "$bridge_entry"
+          test -n "$mod_entry"
+
+          unzip -p "$package" "$bridge_entry" > /tmp/discord-rpc-bridge.so
+          unzip -p "$package" "$mod_entry" > /tmp/geode-mod.so
+
+          readelf -d /tmp/discord-rpc-bridge.so | tee /tmp/bridge-dynamic.txt
+          grep -q 'libdiscord_partner_sdk.so' /tmp/bridge-dynamic.txt
+          grep -Fq '$ORIGIN' /tmp/bridge-dynamic.txt
+
+          readelf -d /tmp/geode-mod.so | tee /tmp/mod-dynamic.txt
+          if grep -q 'libdiscord_partner_sdk.so' /tmp/mod-dynamic.txt; then
+            echo "The Geode mod must not have a direct SDK dependency."
             exit 1
           fi
-          unzip -p "$package" "$mod_entry" > /tmp/geode-mod.so
-          readelf -d /tmp/geode-mod.so | tee /tmp/mod-dynamic.txt
-          grep -q 'libdiscord_partner_sdk.so' /tmp/mod-dynamic.txt
-          grep -Eq 'RUNPATH|RPATH' /tmp/mod-dynamic.txt
-          echo "SDK resource and mod linker dependency are present."
-
+          if grep -q 'libdiscord_rpc_bridge.so' /tmp/mod-dynamic.txt; then
+            echo "The Geode mod must load the bridge dynamically, not through DT_NEEDED."
+            exit 1
+          fi
+          echo "SDK and bridge are packaged; bridge resolves its adjacent SDK with ORIGIN."
       - uses: actions/upload-artifact@v4
         with:
           name: discord-rich-presence-android64
