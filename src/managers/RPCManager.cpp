@@ -213,7 +213,7 @@ void RPCManager::initRPC() {
         return;
     }
 #elif defined(DRPC_ANDROID_NO_PRESENCE)
-    geode::log::warn("Discord Rich Presence is disabled because the Android SDK was not included.");
+    geode::log::warn("Discord Rich Presence is disabled in this non-Android build target.");
 #else
     discord::RPCManager::get()
         .setClientID(APPLICATION_ID)
