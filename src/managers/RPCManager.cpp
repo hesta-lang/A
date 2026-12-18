@@ -254,6 +254,8 @@ void RPCManager::setRPC(RPCOptions options) {
 #elif defined(DRPC_ANDROID_NO_PRESENCE)
     return;
 #else
+    if (options == currentOptions) return;
+    currentOptions = options;
     auto& presence = discord::Presence::get();
     presence.clear();
 
