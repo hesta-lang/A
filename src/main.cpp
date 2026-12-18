@@ -18,12 +18,23 @@ std::string getSysName() {
 
 $on_mod(Loaded) {
     auto& rpcManager = RPCManager::get();
-    rpcManager.initRPC();
     rpcManager.defaultState = "Browsing menus";
     rpcManager.defaultLargeImage = "gd-large";
     rpcManager.defaultLargeImageText = fmt::format("Playing Geometry Dash on {}", getSysName());
     rpcManager.startTime = time(0);
 
-    // start doing things
+    // Start state observation immediately, but Android SDK startup is deferred
+    // until MenuLayer has finished initializing.
     Observer::get();
 }
+
+$modify(DiscordRPCMenuLayer, MenuLayer) {
+    bool init() {
+        if (!MenuLayer::init()) return false;
+
+        // Do not load Discord's native SDK while Geode is still loading mods.
+        // At this point the game has constructed its main-menu layer.
+        RPCManager::get().initRPC();
+        return true;
+    }
+};
