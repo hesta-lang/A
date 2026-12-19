@@ -156,7 +156,12 @@ namespace {
                     return;
                 }
                 log::info("Discord SDK Android package downloaded and verified.");
-                downloadLibrary(std::move(callback));
+                const auto library = configDirectory() / "libdiscord_partner_sdk.so";
+                if (validFile(library, SDK_LIBRARY_SIZE, SDK_LIBRARY_SHA256)) {
+                    finishSetup(std::move(callback));
+                } else {
+                    downloadLibrary(std::move(callback));
+                }
             }
         );
     }
