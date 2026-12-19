@@ -80,7 +80,8 @@ namespace {
         const auto resources = geode::Mod::get()->getResourcesDir();
         const auto config = geode::Mod::get()->getConfigDir();
         const fs::path resourceDir(resources.string());
-        const fs::path runtimeDir = fs::path(config.string()) / "discord-sdk";
+        const fs::path configDir = fs::path(config.string()) / "discord-rpc";
+        const fs::path runtimeDir = configDir / "runtime";
 
         std::error_code error;
         fs::create_directories(runtimeDir, error);
@@ -89,9 +90,9 @@ namespace {
             return false;
         }
 
-        const auto sdkPath = runtimeDir / "libdiscord_partner_sdk.so";
+        const auto sdkPath = configDir / "libdiscord_partner_sdk.so";
         if (!fs::is_regular_file(sdkPath)) {
-            geode::log::error("Discord RPC: downloaded native SDK is missing: {}", sdkPath.string());
+            geode::log::error("Discord RPC: native SDK file is missing: {}", sdkPath.string());
             return false;
         }
 
