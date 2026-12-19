@@ -130,7 +130,7 @@ namespace {
             !validFile(library, SDK_LIBRARY_SIZE, SDK_LIBRARY_SHA256)) {
             FLAlertLayer::create(
                 "Discord SDK Files Invalid",
-                "The Discord SDK files are missing or invalid. Place the matching AAR and ARM64 .so in geode/configs/discord-rpc, or allow the mod to download them. Rich Presence will remain disabled.",
+                "The Discord SDK files are missing or invalid. Place the matching AAR and ARM64 .so in this mod's Geode config folder under discord-rpc, or allow the mod to download them. Rich Presence will remain disabled.",
                 "OK"
             )->show();
             finish(std::move(callback), false);
@@ -226,7 +226,7 @@ void ensureDiscordSDKRuntime(std::function<void(bool)> callback) {
         !validFile(library, SDK_LIBRARY_SIZE, SDK_LIBRARY_SHA256)) {
         FLAlertLayer::create(
             "Downloading Discord SDK",
-            "Discord Rich Presence is preparing its required components. You can also install the matching SDK files manually in geode/configs/discord-rpc.",
+            "Discord Rich Presence is preparing its required components. You can also install the matching SDK files manually in this mod's Geode config folder under discord-rpc.",
             "OK"
         )->show();
     }
