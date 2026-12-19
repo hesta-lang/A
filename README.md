@@ -27,7 +27,7 @@ If one file is missing or invalid, the mod downloads only that file. A valid man
 After validation, the mod creates:
 
 ```text
-geode/configs/discord-rpc/
+Geode mod config directory/discord-rpc/
 ├── discord_partner_sdk.aar
 ├── libdiscord_partner_sdk.so
 ├── sdk.json
