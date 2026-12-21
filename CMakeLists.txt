@@ -65,19 +65,16 @@ if (ANDROID)
         target_include_directories(discord_rpc_bridge PRIVATE
             src/managers
             "${DISCORD_SOCIAL_SDK_ROOT}/include")
-        # Keep SDK symbols unresolved in the bridge. The mod loads the downloaded
-        # Android SDK with RTLD_GLOBAL before loading this bridge, so the Android
-        # linker resolves these symbols at runtime instead of linking the SDK here.
-        target_link_options(discord_rpc_bridge PRIVATE
-            # DiscordBridge.cpp intentionally imports the Social SDK C ABI.
-            # Those symbols are supplied by the separately dlopen()'d SDK
-            # (RTLD_GLOBAL) before this bridge is loaded. They originate from
-            # object files, so --allow-shlib-undefined alone is insufficient.
-            "-Wl,--unresolved-symbols=ignore-all"
-            "-Wl,--allow-shlib-undefined"
-            "-Wl,-rpath,$ORIGIN"
+        # Link against the exact SDK ABI from the verified AAR. At runtime both
+        # libraries are staged in the same private code-cache directory; $ORIGIN
+        # lets Bionic resolve DT_NEEDED without relying on unresolved imports.
+        target_link_libraries(discord_rpc_bridge PRIVATE "${DISCORD_SOCIAL_SDK_LIBRARY}")
+        target_link_options(discord_rpc_bridge PRIVATE "-Wl,-rpath,$ORIGIN")
+        set_target_properties(discord_rpc_bridge PROPERTIES
+            OUTPUT_NAME "discord_rpc_bridge"
+            BUILD_RPATH "$ORIGIN"
+            INSTALL_RPATH "$ORIGIN"
         )
-        set_target_properties(discord_rpc_bridge PROPERTIES OUTPUT_NAME "discord_rpc_bridge")
         add_custom_command(TARGET discord_rpc_bridge POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "$<TARGET_FILE:discord_rpc_bridge>"
