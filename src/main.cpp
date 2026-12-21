@@ -26,9 +26,6 @@ $on_mod(Loaded) {
         if (buttonKey == "check") checkDiscordSDKFiles();
     }).leak();
 
-    ButtonSettingPressedEventV3(Mod::get(), "test-rpc").listen([](std::string_view buttonKey) {
-        if (buttonKey == "test") RPCManager::get().runAutoTest();
-    }).leak();
 #endif
     auto& rpcManager = RPCManager::get();
 #if !defined(GEODE_IS_ANDROID)
