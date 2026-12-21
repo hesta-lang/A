@@ -40,6 +40,17 @@
 			"name": "Check Discord SDK Files",
 			"description": "Checks the installed AAR, ARM64 .so and DEX files and verifies their SHA-256 hashes. Does not download anything.",
 			"type": "custom:drpc-sdk-file-check"
+		},
+		"check-sdk-files": {
+			"name": "Check Discord SDK Files",
+			"description": "Verify the AAR, ARM64 native library and DEX before initializing Rich Presence.",
+			"type": "button",
+			"platforms": [
+				"android"
+			],
+			"buttons": {
+				"check": "Check Files"
+			}
 		}
 	},
 	"resources": {
