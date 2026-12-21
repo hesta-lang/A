@@ -19,7 +19,7 @@ struct DrpcBridgeButton {
     const char* url;
 };
 
-DRPC_BRIDGE_EXPORT bool drpc_bridge_initialize(const char* applicationId, DrpcBridgeDispatch dispatch, DrpcBridgeLog logCallback);
+DRPC_BRIDGE_EXPORT bool drpc_bridge_initialize(const char* applicationId, const char* logDirectory, DrpcBridgeDispatch dispatch, DrpcBridgeLog logCallback);
 DRPC_BRIDGE_EXPORT void drpc_bridge_run_callbacks();
 DRPC_BRIDGE_EXPORT bool drpc_bridge_update_presence(
     const char* state,
