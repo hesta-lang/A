@@ -35,6 +35,11 @@
 			"description": "Show the best record in Discord Rich Presence when starting from 0%.",
 			"type": "bool",
 			"default": true
+		},
+		"sdk-file-check": {
+			"name": "Check Discord SDK Files",
+			"description": "Checks the installed AAR, ARM64 .so and DEX files and verifies their SHA-256 hashes. Does not download anything.",
+			"type": "custom:drpc-sdk-file-check"
 		}
 	},
 	"resources": {
