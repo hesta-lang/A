@@ -76,8 +76,8 @@ jobs:
           bridge_entry="$(printf '%s\\n' "$entries" | grep -F 'libdiscord_rpc_bridge.so' | head -n 1)"
           test -n "$bridge_entry"
           unzip -p "$package" "$bridge_entry" > /tmp/libdiscord_rpc_bridge.so
-          readelf -d /tmp/libdiscord_rpc_bridge.so | grep -q 'Shared library: \\[libdiscord_partner_sdk.so\\]'
-          readelf -d /tmp/libdiscord_rpc_bridge.so | grep -Eq 'RUNPATH.*\\$ORIGIN|RPATH.*\\$ORIGIN'
+          readelf -d /tmp/libdiscord_rpc_bridge.so | grep -Fq 'libdiscord_partner_sdk.so'
+          readelf -d /tmp/libdiscord_rpc_bridge.so | grep -E 'RUNPATH|RPATH' | grep -Fq '$ORIGIN'
           echo "Verified: bridge links to the matching runtime SDK through its ORIGIN path."
 
       - uses: actions/upload-artifact@v4
