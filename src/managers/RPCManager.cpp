@@ -1,5 +1,6 @@
 #include "RPCManager.hpp"
 #include "SDKRuntime.hpp"
+#include "Observer.hpp"
 
 #if defined(DRPC_ANDROID_SOCIAL_SDK)
 #include "DiscordBridge.hpp"
@@ -43,6 +44,17 @@ namespace {
     std::filesystem::path s_nativeRuntimeDir;
     std::filesystem::path s_nativeLibraryDir;
     bool s_bridgeInitialized = false;
+    void JNICALL nativeOnActivityStopped(JNIEnv*, jclass) {
+        discordRpcDiagnostic("android.activity.stopped", "clearing Discord presence");
+        RPCManager::get().setAppActive(false);
+    }
+
+    void JNICALL nativeOnActivityResumed(JNIEnv*, jclass) {
+        discordRpcDiagnostic("android.activity.resumed", "resuming Discord presence");
+        RPCManager::get().setAppActive(true);
+        Observer::get().updateRPC();
+    }
+
     InitializeFn s_initialize = nullptr;
     RunCallbacksFn s_runCallbacks = nullptr;
     UpdatePresenceFn s_updatePresence = nullptr;
@@ -476,6 +488,19 @@ namespace {
             }
             discordRpcDiagnostic("jni.bootstrap.class_loaded");
 
+            JNINativeMethod lifecycleMethods[] = {
+                { const_cast<char*>("nativeOnActivityStopped"), const_cast<char*>("()V"),
+                  reinterpret_cast<void*>(nativeOnActivityStopped) },
+                { const_cast<char*>("nativeOnActivityResumed"), const_cast<char*>("()V"),
+                  reinterpret_cast<void*>(nativeOnActivityResumed) }
+            };
+            if (env->RegisterNatives(bootstrapClass, lifecycleMethods, 2) != JNI_OK ||
+                !describeAndClearJavaException(env).empty()) {
+                discordRpcDiagnostic("jni.lifecycle.register.failed");
+                break;
+            }
+            discordRpcDiagnostic("jni.lifecycle.register.success");
+
             jmethodID initialize = env->GetStaticMethodID(bootstrapClass, "initialize", "(Landroid/app/Activity;)V");
             exception = describeAndClearJavaException(env);
             if (!initialize || !exception.empty()) {
@@ -777,7 +802,7 @@ void RPCManager::initRPC() {
 #endif
 }
 
-void RPCManager::clearRPC() {
+void RPCManager::setAppActive(bool active) {\n    appActive.store(active);\n    if (!active) {\n        clearRPC();\n    }\n}\n\nvoid RPCManager::clearRPC() {
 #if defined(DRPC_ANDROID_SOCIAL_SDK)
     if (s_clearPresence) {
         geode::log::info("[DRPC-DIAG] Clearing Rich Presence.");
