@@ -23,6 +23,8 @@ jobs:
 
       - name: Extract matching headers and ARM64 library from the exact runtime AAR
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p external/discord-social-sdk/include external/discord-social-sdk/libs/arm64-v8a
