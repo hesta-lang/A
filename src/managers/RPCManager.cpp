@@ -499,19 +499,6 @@ namespace {
             }
             discordRpcDiagnostic("jni.lifecycle.register.success");
 
-            JNINativeMethod lifecycleMethods[] = {
-                { const_cast<char*>("nativeOnActivityStopped"), const_cast<char*>("()V"),
-                  reinterpret_cast<void*>(nativeOnActivityStopped) },
-                { const_cast<char*>("nativeOnActivityResumed"), const_cast<char*>("()V"),
-                  reinterpret_cast<void*>(nativeOnActivityResumed) }
-            };
-            if (env->RegisterNatives(bootstrapClass, lifecycleMethods, 2) != JNI_OK ||
-                !describeAndClearJavaException(env).empty()) {
-                discordRpcDiagnostic("jni.lifecycle.register.failed");
-                break;
-            }
-            discordRpcDiagnostic("jni.lifecycle.register.success");
-
             jmethodID initialize = env->GetStaticMethodID(bootstrapClass, "initialize", "(Landroid/app/Activity;)V");
             exception = describeAndClearJavaException(env);
             if (!initialize || !exception.empty()) {
