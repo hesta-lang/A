@@ -87,8 +87,14 @@ jobs:
           bridge_entry="$(printf '%s\n' "$entries" | grep -F 'libdiscord_rpc_bridge.so' | head -n 1)"
           test -n "$bridge_entry"
           unzip -p "$package" "$bridge_entry" > /tmp/libdiscord_rpc_bridge.so
-          if readelf -d /tmp/libdiscord_rpc_bridge.so | grep -Fq 'libdiscord_partner_sdk.so'; then
-            echo "The bridge must resolve SDK symbols from the runtime-loaded global handle, not DT_NEEDED."
+          if ! readelf -d /tmp/libdiscord_rpc_bridge.so | grep -Fq 'Shared library: [libdiscord_partner_sdk.so]'; then
+            echo "The bridge must declare libdiscord_partner_sdk.so as a DT_NEEDED dependency."
+            readelf -d /tmp/libdiscord_rpc_bridge.so
+            exit 1
+          fi
+          sdk_soname="$(readelf -d external/discord-social-sdk/libs/arm64-v8a/libdiscord_partner_sdk.so | sed -n 's/.*SONAME.*\\[\\(.*\\)\\].*/\\1/p')"
+          if [ "$sdk_soname" != "libdiscord_partner_sdk.so" ]; then
+            echo "Unexpected SDK SONAME: $sdk_soname"
             exit 1
           fi
           bridge_undefined="$(nm -D --undefined-only /tmp/libdiscord_rpc_bridge.so | awk '{print $NF}' | grep '^Discord_' | LC_ALL=C sort -u || true)"
