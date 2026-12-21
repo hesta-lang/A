@@ -48,7 +48,7 @@ std::string splitByCapitals(const std::string& input) {
 Observer::Observer() {
     auto thread = std::thread([this]() {
         while (true) {
-            updateRPC();
+            if (RPCManager::get().isAppActive()) updateRPC();
 
             using namespace std::chrono_literals;
             std::this_thread::sleep_for(1s);
@@ -88,8 +88,9 @@ std::string workingTime(int value){
 }
 
 void Observer::updateRPC() {
-    if (isRPCOverridden) return;
+    if (!RPCManager::get().isAppActive() || isRPCOverridden) return;
     Loader::get()->queueInMainThread([this]() {
+        if (!RPCManager::get().isAppActive()) return;
         RPCOptions options;
         RPCOptions fallback;
 
