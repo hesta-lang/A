@@ -34,6 +34,7 @@ namespace {
 
 extern "C" DRPC_BRIDGE_EXPORT bool drpc_bridge_initialize(
     const char* applicationId,
+    const char* logDirectory,
     DrpcBridgeDispatch dispatch,
     DrpcBridgeLog logCallback
 ) {
@@ -81,7 +82,24 @@ extern "C" DRPC_BRIDGE_EXPORT bool drpc_bridge_initialize(
         if (s_log) s_log("Discord bridge: constructing native SDK client.", 2);
         s_client = std::make_shared<discordpp::Client>();
         if (s_log) s_log("Discord bridge: native SDK client constructed.", 2);
-        // Register immediately after construction to capture SDK diagnostics.
+
+        // Discord recommends configuring the SDK's persistent log directory
+        // immediately after constructing Client. This captures transport-level
+        // failures that may not be surfaced through the Geode callback.
+        if (logDirectory && *logDirectory) {
+            const bool logFileReady = s_client->SetLogDir(
+                logDirectory, discordpp::LoggingSeverity::Verbose
+            );
+            if (s_log) {
+                const std::string message = std::string("Discord bridge: SDK file logging ") +
+                    (logFileReady ? "enabled at " : "could not be enabled at ") + logDirectory;
+                s_log(message.c_str(), logFileReady ? 2 : 3);
+            }
+        } else if (s_log) {
+            s_log("Discord bridge: SDK log directory was not supplied.", 3);
+        }
+
+        // Register immediately after configuring file logging to capture SDK diagnostics.
         s_client->AddLogCallback(
             [](std::string message, discordpp::LoggingSeverity severity) {
                 if (!s_dispatch || !s_log) return;
@@ -173,13 +191,28 @@ extern "C" DRPC_BRIDGE_EXPORT bool drpc_bridge_update_presence(
         activity.AddButton(std::move(button));
     }
 
-    s_client->UpdateRichPresence(std::move(activity), [](discordpp::ClientResult result) {
+    const bool selfTest = details && std::string(details) == "Discord Android RPC self-test";
+    s_client->UpdateRichPresence(std::move(activity), [selfTest](discordpp::ClientResult result) {
         if (!s_log) return;
-        if (result.Successful()) {
-            s_log("Rich Presence update accepted by Discord Social SDK.", 2);
-        } else {
-            s_log("Rich Presence update failed inside Discord Social SDK.", 4);
-        }
+
+        const auto type = static_cast<int>(result.Type());
+        const auto code = result.ErrorCode();
+        const auto error = result.Error();
+        const auto response = result.ResponseBody();
+        const auto summary = result.ToString();
+        const bool success = result.Successful();
+
+        std::string message = std::string("RPC_UPDATE_RESULT=") +
+            (success ? "SUCCESS" : "FAILURE") +
+            " self_test=" + (selfTest ? "true" : "false") +
+            " type=" + std::to_string(type) +
+            " error_code=" + std::to_string(code) +
+            " retryable=" + (result.Retryable() ? "true" : "false") +
+            " error=" + error +
+            " summary=" + summary;
+        if (!response.empty()) message += " response=" + response;
+
+        s_log(message.c_str(), success ? 2 : 4);
     });
     return true;
 }
