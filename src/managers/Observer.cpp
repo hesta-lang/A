@@ -202,7 +202,7 @@ void Observer::updateRPC() {
             auto sensitiveMode = Mod::get()->getSettingValue<bool>("private-info");
             options.copyFrom({
                 .state = isConnectedToEC ? "Editing a level in EditorCollab" : "Editing a level",
-                .details = fmt::format("(Editing) {}", level->m_levelName),
+                .details = fmt::format("Working on {}", sensitiveMode ? level->m_levelName : "a level"),
                 .largeImage = isConnectedToEC ? "https://github.com/editor-collab/ClientUI/blob/main/logo.png?raw=true" : "gd-large",
                 .smallImage = "editor",
                 .smallImageText = sensitiveMode ? (isConnectedToEC ?
@@ -306,10 +306,10 @@ void Observer::updateRPC() {
 
             if (runFromPercent > 0 && showRunFrom) {
                 state = fmt::format("Run From: {}%", runFromPercent);
-            } else if (runFromPercent == 0 && showBestRun) {
-                state = fmt::format("New Best: {}", bestString);
+            } else if (showBestRun) {
+                state = fmt::format("{} level (best: {})", state, bestString);
             } else {
-                state = layer->m_isPracticeMode ? "Practicing" : "Playing";
+                state = fmt::format("{} level", state);
             }
         
             auto inChampions = champions::inChampionsGame().unwrapOr(false);
