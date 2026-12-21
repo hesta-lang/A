@@ -21,6 +21,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Download the AAR-matched ARM64 Discord SDK for bridge linking
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p external/discord-social-sdk/libs/arm64-v8a
+          curl --fail --location --retry 3 --retry-delay 2 \
+            "https://github.com/hesta-lang/A/releases/download/discord-sdk-android/libdiscord_partner_sdk.so" \
+            -o external/discord-social-sdk/libs/arm64-v8a/libdiscord_partner_sdk.so
+          echo "17e1b888e6f8857a77b02e80386fb5bfa2066a09800421e0516751b806a5284c  external/discord-social-sdk/libs/arm64-v8a/libdiscord_partner_sdk.so" | sha256sum --check
+
       - name: Build Geode mod for Android64
         id: build
         uses: geode-sdk/build-geode-mod@main
@@ -63,7 +73,12 @@ jobs:
             echo "The Geode mod must load the bridge dynamically, not link it directly."
             exit 1
           fi
-          echo "Verified: bridge and SDK are packaged for runtime loading."
+          bridge_entry="$(printf '%s\\n' "$entries" | grep -F 'libdiscord_rpc_bridge.so' | head -n 1)"
+          test -n "$bridge_entry"
+          unzip -p "$package" "$bridge_entry" > /tmp/libdiscord_rpc_bridge.so
+          readelf -d /tmp/libdiscord_rpc_bridge.so | grep -q 'Shared library: \\[libdiscord_partner_sdk.so\\]'
+          readelf -d /tmp/libdiscord_rpc_bridge.so | grep -Eq 'RUNPATH.*\\$ORIGIN|RPATH.*\\$ORIGIN'
+          echo "Verified: bridge links to the matching runtime SDK through its ORIGIN path."
 
       - uses: actions/upload-artifact@v4
         with:
