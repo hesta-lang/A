@@ -265,6 +265,56 @@ namespace {
     }
 }
 
+
+void showDiscordSDKFileCheck() {
+#if defined(GEODE_IS_ANDROID)
+    discordRpcDiagnostic("runtime.manual_check.begin");
+
+    const auto aar = configDirectory() / "discord_partner_sdk.aar";
+    const auto library = configDirectory() / "libdiscord_partner_sdk.so";
+    const auto dex = configDirectory() / "discord_social_sdk.dex";
+
+    const bool aarValid = validFile(aar, SDK_AAR_SIZE, SDK_AAR_SHA256);
+    const bool libraryValid = validFile(library, SDK_LIBRARY_SIZE, SDK_LIBRARY_SHA256);
+    const bool dexValid = validFile(dex, SDK_DEX_SIZE, SDK_DEX_SHA256);
+
+    discordRpcDiagnostic("runtime.manual_check.complete",
+        std::string("aar=") + (aarValid ? "valid" : "missing/invalid") +
+        ", native=" + (libraryValid ? "valid" : "missing/invalid") +
+        ", dex=" + (dexValid ? "valid" : "missing/invalid"));
+
+    if (aarValid && libraryValid && dexValid) {
+        FLAlertLayer::create(
+            "Discord SDK Files Found",
+            "All required SDK files were found and passed SHA-256 verification:\n\n"
+            "AAR: Valid\nARM64 .so: Valid\nDEX: Valid\n\n"
+            "The files are ready for the runtime loader.",
+            "OK"
+        )->show();
+        log::info("[DRPC-DIAG] Manual SDK check: all required files valid.");
+        return;
+    }
+
+    std::string missing = "The following required files are missing or invalid:\n\n";
+    if (!aarValid) missing += "• discord_partner_sdk.aar\n";
+    if (!libraryValid) missing += "• libdiscord_partner_sdk.so\n";
+    if (!dexValid) missing += "• discord_social_sdk.dex\n";
+    missing += "\nPlace the matching files in this mod's Geode config folder under discord-rpc. "
+               "The DEX is also required to load the Android Java SDK. "
+               "This check does not download files.";
+    FLAlertLayer::create("Discord SDK Files Not Found", missing, "OK")->show();
+    log::warn("[DRPC-DIAG] Manual SDK check failed: {}",
+        missing);
+#else
+    FLAlertLayer::create(
+        "Android Only",
+        "The Discord Social SDK file check is available on Android ARM64 only.",
+        "OK"
+    )->show();
+#endif
+}
+
+
 void discordRpcDiagnostic(std::string_view stage, std::string_view detail) {
     static std::mutex mutex;
     static bool previousRead = false;
