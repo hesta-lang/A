@@ -58,7 +58,7 @@ namespace {
         if (!message) return;
         const std::string_view text(message);
         if (text.starts_with("RPC_UPDATE_RESULT=")) {
-            discordRpcDiagnostic("autotest.sdk_callback", text);
+            discordRpcDiagnostic("rpc.sdk_callback", text);
         }
         switch (severity) {
             case 1:
@@ -615,9 +615,7 @@ namespace {
 
     bool s_callbackCheckpointWritten = false;
     bool s_firstPresenceUpdateAttempted = false;
-    bool s_autoTestActive = false;
     uint64_t s_callbackFrameCount = 0;
-    std::chrono::steady_clock::time_point s_autoTestStarted{};
     std::chrono::steady_clock::time_point s_lastPumpHeartbeat{};
 
     class DiscordCallbackPump final : public cocos2d::CCNode {
@@ -779,31 +777,6 @@ void RPCManager::initRPC() {
 #endif
 }
 
-void RPCManager::runAutoTest() {
-#if defined(DRPC_ANDROID_SOCIAL_SDK)
-    s_autoTestActive = true;
-    s_autoTestStarted = std::chrono::steady_clock::now();
-
-    RPCOptions test;
-    test.state = "RPC AutoTest";
-    test.details = "Discord Android RPC self-test";
-    test.startTimestamp = static_cast<int64_t>(std::time(nullptr));
-    currentOptions = test;
-
-    discordRpcDiagnostic("autotest.requested",
-        "Sending a minimal activity without assets, party data or buttons.");
-    geode::log::info("[DRPC-DIAG] RPC AutoTest requested. Check Discord profile for 'Discord Android RPC self-test'.");
-
-    if (!hasInitializedRPC) {
-        initRPC();
-        return;
-    }
-    updateAndroidPresence(currentOptions);
-#else
-    geode::log::warn("[DRPC-DIAG] RPC AutoTest is only available on Android Social SDK builds.");
-#endif
-}
-
 void RPCManager::clearRPC() {
 #if defined(DRPC_ANDROID_SOCIAL_SDK)
     if (s_clearPresence) {
@@ -819,15 +792,6 @@ void RPCManager::clearRPC() {
 
 void RPCManager::setRPC(RPCOptions options) {
 #if defined(DRPC_ANDROID_SOCIAL_SDK)
-    if (s_autoTestActive) {
-        const auto elapsed = std::chrono::steady_clock::now() - s_autoTestStarted;
-        if (elapsed < std::chrono::seconds(60)) {
-            discordRpcDiagnostic("autotest.presence_protected", "Ignoring normal observer update during the 60-second test window.");
-            return;
-        }
-        s_autoTestActive = false;
-        discordRpcDiagnostic("autotest.window.finished");
-    }
     if (options == currentOptions) return;
     currentOptions = options;
     // Observer can run while Geometry Dash is still loading. Cache its latest
