@@ -386,6 +386,34 @@ namespace {
             if (!stageFile(sdkSource, s_nativeLibraryDir / "libdiscord_partner_sdk.so", "jni.sdk_native")) break;
             if (!stageFile(bridgeSource, s_nativeLibraryDir / "libdiscord_rpc_bridge.so", "jni.bridge")) break;
 
+            // Load the SDK natively before DexClassLoader/System.loadLibrary sees it.
+            // On Android 10, reopening a library first loaded by a Java classloader
+            // may return its handle without promoting its exports into RTLD_GLOBAL.
+            // The C++ bridge has unresolved Discord_* imports, so load it globally
+            // from the app's native linker namespace before Java SDK initialization.
+            if (!s_sdkHandle) {
+                const auto sdkNativePath = (s_nativeLibraryDir / "libdiscord_partner_sdk.so").string();
+                discordRpcDiagnostic("native.sdk.preload_global.begin", sdkNativePath);
+                dlerror();
+                s_sdkHandle = dlopen(sdkNativePath.c_str(), RTLD_NOW | RTLD_GLOBAL);
+                if (!s_sdkHandle) {
+                    const char* error = dlerror();
+                    discordRpcDiagnostic("native.sdk.preload_global.failed",
+                        error ? error : "unknown dlopen error");
+                    break;
+                }
+                void* handleFree = dlsym(s_sdkHandle, "Discord_Free");
+                void* globalFree = dlsym(RTLD_DEFAULT, "Discord_Free");
+                if (!handleFree || !globalFree) {
+                    discordRpcDiagnostic("native.sdk.preload_global.symbol_check.failed",
+                        std::string("handle=") + (handleFree ? "found" : "missing") +
+                        ", global=" + (globalFree ? "found" : "missing"));
+                    break;
+                }
+                discordRpcDiagnostic("native.sdk.preload_global.success",
+                    "Discord_Free resolved from handle and RTLD_DEFAULT");
+            }
+
             jclass dexClassLoaderClass = env->FindClass("dalvik/system/DexClassLoader");
             exception = describeAndClearJavaException(env);
             if (!dexClassLoaderClass || !exception.empty()) {
