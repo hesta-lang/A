@@ -66,22 +66,21 @@ if (ANDROID)
         target_include_directories(discord_rpc_bridge PRIVATE
             src/managers
             "${DISCORD_SOCIAL_SDK_ROOT}/include")
-        # Keep the bridge independent of a build-time SDK path. Android loads
-        # the AAR-matched SDK from the private runtime directory with RTLD_GLOBAL
-        # before dlopen() opens this bridge. This avoids linking against the
-        # prebuilt SDK binary, which the current Android NDK linker rejects.
-        # discordpp.h emits wrappers for the full Social SDK API, including
-        # optional voice APIs that are not exported by the Android runtime.
-        # Isolate functions/data so the linker can discard unused wrappers;
-        # this keeps Rich Presence-only builds free of unresolved voice symbols.
+        # Make the runtime SDK an explicit ELF dependency of the bridge.
+        # Both files are staged side-by-side in code_cache/discord-rpc/lib;
+        # $ORIGIN lets Android's linker resolve libdiscord_partner_sdk.so
+        # from that directory without relying on RTLD_GLOBAL visibility.
+        # The exact SDK binary is pinned/extracted from the same AAR in CI.
         target_compile_options(discord_rpc_bridge PRIVATE
             -ffunction-sections
             -fdata-sections
         )
+        target_link_libraries(discord_rpc_bridge PRIVATE
+            "${DISCORD_SOCIAL_SDK_LIBRARY}"
+        )
         target_link_options(discord_rpc_bridge PRIVATE
             "-Wl,--gc-sections"
-            "-Wl,--unresolved-symbols=ignore-all"
-            "-Wl,--allow-shlib-undefined"
+            "-Wl,--no-undefined"
             "-Wl,-rpath,$ORIGIN"
         )
         set_target_properties(discord_rpc_bridge PROPERTIES OUTPUT_NAME "discord_rpc_bridge")
