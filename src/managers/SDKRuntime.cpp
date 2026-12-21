@@ -371,6 +371,50 @@ void discordRpcDiagnostic(std::string_view stage, std::string_view detail) {
     }
 }
 
+
+void checkDiscordSDKFiles() {
+    discordRpcDiagnostic("runtime.manual_check.begin");
+
+    const auto aar = configDirectory() / "discord_partner_sdk.aar";
+    const auto library = configDirectory() / "libdiscord_partner_sdk.so";
+    const auto dex = configDirectory() / "discord_social_sdk.dex";
+
+    const bool aarValid = validFile(aar, SDK_AAR_SIZE, SDK_AAR_SHA256);
+    const bool libraryValid = validFile(library, SDK_LIBRARY_SIZE, SDK_LIBRARY_SHA256);
+    const bool dexValid = validFile(dex, SDK_DEX_SIZE, SDK_DEX_SHA256);
+
+    discordRpcDiagnostic("runtime.manual_check.complete",
+        std::string("aar=") + (aarValid ? "valid" : "missing/invalid") +
+        ", native=" + (libraryValid ? "valid" : "missing/invalid") +
+        ", dex=" + (dexValid ? "valid" : "missing/invalid"));
+
+    if (aarValid && libraryValid && dexValid) {
+        FLAlertLayer::create(
+            "Discord SDK Files Found",
+            "All required Discord SDK files were found and passed their SHA-256 checks. The AAR, ARM64 native library and DEX match the expected SDK release.",
+            "OK"
+        )->show();
+        discordRpcDiagnostic("runtime.manual_check.success");
+        return;
+    }
+
+    std::string missing;
+    if (!aarValid) missing += "\\n• discord_partner_sdk.aar — missing or invalid";
+    if (!libraryValid) missing += "\\n• libdiscord_partner_sdk.so — missing or invalid";
+    if (!dexValid) missing += "\\n• discord_social_sdk.dex — missing or invalid";
+
+    const auto folder = configDirectory().string();
+    FLAlertLayer::create(
+        "Discord SDK Files Not Found",
+        fmt::format(
+            "The following required files are missing or failed integrity checks:{}\\n\\nPlace the matching files in:\\n{}\\n\\nThis check does not download or modify files.",
+            missing, folder
+        ),
+        "OK"
+    )->show();
+    discordRpcDiagnostic("runtime.manual_check.failed", missing);
+}
+
 void ensureDiscordSDKRuntime(std::function<void(bool)> callback) {
     discordRpcDiagnostic("runtime.setup.begin");
     if (s_downloadInProgress) {
