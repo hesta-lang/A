@@ -26,10 +26,10 @@ namespace {
 
     constexpr uintmax_t SDK_LIBRARY_SIZE = 8758872;
     constexpr uintmax_t SDK_AAR_SIZE = 30196368;
-    constexpr uintmax_t SDK_DEX_SIZE = 468904;
+    constexpr uintmax_t SDK_DEX_SIZE = 470372;
     constexpr char SDK_LIBRARY_SHA256[] = "17e1b888e6f8857a77b02e80386fb5bfa2066a09800421e0516751b806a5284c";
     constexpr char SDK_AAR_SHA256[] = "4001d396ee59ee5883440811c965993e63b0c4b7c0010f0d164b84e8508ed978";
-    constexpr char SDK_DEX_SHA256[] = "1a4472a3eb250628b8530317c3c44c6004f0996725ef124aabcff76a9673f4d1";
+    constexpr char SDK_DEX_SHA256[] = "a4595b5158bc15b9673c0d06c1619c9c36cfae11a1f599e4c4eab586049a5f73";
 
     async::TaskHolder<utils::web::WebResponse> s_downloadTask;
     bool s_downloadInProgress = false;
