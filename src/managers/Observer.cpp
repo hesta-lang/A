@@ -265,7 +265,7 @@ void Observer::updateRPC() {
                 level->m_levelType == GJLevelType::Main ? "RobTopGames" : level->m_creatorName
             );
             if (level->m_levelType == GJLevelType::Editor) {
-                details = fmt::format("(Editor Level) {}", level->m_levelName);
+                details = "Playtesting a created level";
             }
 
             std::string bestString;
@@ -437,6 +437,9 @@ std::string Observer::stringForSearchType(SearchType type) {
         case SearchType::Sent:
             res = "Looking at recent sends";
             break;
+        case SearchType::Hyped:
+            res = "Looking at hyped levels";
+            break;
         case SearchType::MapPack:
             res = "Browsing map packs";
             break;
@@ -456,13 +459,13 @@ std::string Observer::stringForSearchType(SearchType type) {
             res = "Searching for users";
             break;
         case SearchType::LikedGDW:
-            res = "Viewing liked levels (GDW)";
+            res = "Viewing liked levels (GD World)";
             break;
         case SearchType::HallOfFame:
             res = "Browsing the Hall of Fame";
             break;
         case SearchType::FeaturedGDW:
-            res = "Browsing featured levels (GDW)";
+            res = "Browsing featured levels (GD World)";
             break;
         case SearchType::Similar:
             res = "Browsing similar levels";
