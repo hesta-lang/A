@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <string>
 #include <vector>
+#include <chrono>
 #include <jni.h>
 #include <Geode/cocos/platform/android/jni/JniHelper.h>
 #elif !defined(DRPC_ANDROID_NO_PRESENCE)
@@ -25,7 +26,7 @@ using namespace geode::log;
 namespace {
     constexpr const char* APPLICATION_ID = "1563310668881334374";
 
-    using InitializeFn = bool (*)(const char*, DrpcBridgeDispatch, DrpcBridgeLog);
+    using InitializeFn = bool (*)(const char*, const char*, DrpcBridgeDispatch, DrpcBridgeLog);
     using RunCallbacksFn = void (*)();
     using UpdatePresenceFn = bool (*)(
         const char*, const char*, const char*, const char*, const char*, const char*,
@@ -555,7 +556,8 @@ namespace {
         discordRpcDiagnostic("native.bridge.symbols.success");
 
         discordRpcDiagnostic("native.bridge.initialize.begin");
-        if (!s_initialize(APPLICATION_ID, dispatchDiscordTask, logDiscordSdkMessage)) {
+        const auto sdkLogDirectory = s_nativeRuntimeDir.string();
+        if (!s_initialize(APPLICATION_ID, sdkLogDirectory.c_str(), dispatchDiscordTask, logDiscordSdkMessage)) {
             discordRpcDiagnostic("native.bridge.initialize.failed");
             geode::log::error("[DRPC-DIAG] Discord Social SDK C++ client initialization failed.");
             dlclose(s_bridgeHandle);
@@ -574,6 +576,8 @@ namespace {
 
     bool s_callbackCheckpointWritten = false;
     bool s_firstPresenceUpdateAttempted = false;
+    bool s_autoTestActive = false;
+    std::chrono::steady_clock::time_point s_autoTestStarted{};
 
     class DiscordCallbackPump final : public cocos2d::CCNode {
     public:
@@ -721,6 +725,31 @@ void RPCManager::initRPC() {
 #endif
 }
 
+void RPCManager::runAutoTest() {
+#if defined(DRPC_ANDROID_SOCIAL_SDK)
+    s_autoTestActive = true;
+    s_autoTestStarted = std::chrono::steady_clock::now();
+
+    RPCOptions test;
+    test.state = "RPC AutoTest";
+    test.details = "Discord Android RPC self-test";
+    test.startTimestamp = static_cast<int64_t>(std::time(nullptr));
+    currentOptions = test;
+
+    discordRpcDiagnostic("autotest.requested",
+        "Sending a minimal activity without assets, party data or buttons.");
+    geode::log::info("[DRPC-DIAG] RPC AutoTest requested. Check Discord profile for 'Discord Android RPC self-test'.");
+
+    if (!hasInitializedRPC) {
+        initRPC();
+        return;
+    }
+    updateAndroidPresence(currentOptions);
+#else
+    geode::log::warn("[DRPC-DIAG] RPC AutoTest is only available on Android Social SDK builds.");
+#endif
+}
+
 void RPCManager::clearRPC() {
 #if defined(DRPC_ANDROID_SOCIAL_SDK)
     if (s_clearPresence) {
@@ -736,6 +765,15 @@ void RPCManager::clearRPC() {
 
 void RPCManager::setRPC(RPCOptions options) {
 #if defined(DRPC_ANDROID_SOCIAL_SDK)
+    if (s_autoTestActive) {
+        const auto elapsed = std::chrono::steady_clock::now() - s_autoTestStarted;
+        if (elapsed < std::chrono::seconds(60)) {
+            discordRpcDiagnostic("autotest.presence_protected", "Ignoring normal observer update during the 60-second test window.");
+            return;
+        }
+        s_autoTestActive = false;
+        discordRpcDiagnostic("autotest.window.finished");
+    }
     if (options == currentOptions) return;
     currentOptions = options;
     // Observer can run while Geometry Dash is still loading. Cache its latest
