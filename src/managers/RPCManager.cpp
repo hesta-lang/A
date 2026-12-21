@@ -558,6 +558,9 @@ namespace {
         return true;
     }
 
+    bool s_callbackCheckpointWritten = false;
+    bool s_firstPresenceUpdateAttempted = false;
+
     class DiscordCallbackPump final : public cocos2d::CCNode {
     public:
         static DiscordCallbackPump* create() {
@@ -583,8 +586,6 @@ namespace {
     };
 
     DiscordCallbackPump* s_callbackPump = nullptr;
-    bool s_callbackCheckpointWritten = false;
-    bool s_firstPresenceUpdateAttempted = false;
 
     void startDiscordCallbackPump() {
         discordRpcDiagnostic("rpc.callback_pump.create.begin");
