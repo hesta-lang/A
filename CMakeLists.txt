@@ -65,16 +65,16 @@ if (ANDROID)
         target_include_directories(discord_rpc_bridge PRIVATE
             src/managers
             "${DISCORD_SOCIAL_SDK_ROOT}/include")
-        # Link against the exact SDK ABI from the verified AAR. At runtime both
-        # libraries are staged in the same private code-cache directory; $ORIGIN
-        # lets Bionic resolve DT_NEEDED without relying on unresolved imports.
-        target_link_libraries(discord_rpc_bridge PRIVATE "${DISCORD_SOCIAL_SDK_LIBRARY}")
-        target_link_options(discord_rpc_bridge PRIVATE "-Wl,-rpath,$ORIGIN")
-        set_target_properties(discord_rpc_bridge PROPERTIES
-            OUTPUT_NAME "discord_rpc_bridge"
-            BUILD_RPATH "$ORIGIN"
-            INSTALL_RPATH "$ORIGIN"
+        # Keep the bridge independent of a build-time SDK path. Android loads
+        # the AAR-matched SDK from the private runtime directory with RTLD_GLOBAL
+        # before dlopen() opens this bridge. This avoids linking against the
+        # prebuilt SDK binary, which the current Android NDK linker rejects.
+        target_link_options(discord_rpc_bridge PRIVATE
+            "-Wl,--unresolved-symbols=ignore-all"
+            "-Wl,--allow-shlib-undefined"
+            "-Wl,-rpath,$ORIGIN"
         )
+        set_target_properties(discord_rpc_bridge PROPERTIES OUTPUT_NAME "discord_rpc_bridge")
         add_custom_command(TARGET discord_rpc_bridge POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "$<TARGET_FILE:discord_rpc_bridge>"
