@@ -32,6 +32,10 @@ extern "C" void Discord_UserMessageSummary_Drop(Discord_UserMessageSummary* self
     if (self) self->opaque = nullptr;
 }
 
+extern "C" void Discord_UserHandle_Drop(Discord_UserHandle* self) {
+    if (self) self->opaque = nullptr;
+}
+
 namespace {
     std::shared_ptr<discordpp::Client> s_client;
     DrpcBridgeDispatch s_dispatch = nullptr;
