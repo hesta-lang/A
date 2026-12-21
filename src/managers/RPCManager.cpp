@@ -489,6 +489,17 @@ namespace {
             discordRpcDiagnostic("jni.bootstrap.class_loaded");
 
             JNINativeMethod lifecycleMethods[] = {
+                { const_cast<char*>("nativeOnActivityStopped"), const_cast<char*>("()V"), reinterpret_cast<void*>(nativeOnActivityStopped) },
+                { const_cast<char*>("nativeOnActivityResumed"), const_cast<char*>("()V"), reinterpret_cast<void*>(nativeOnActivityResumed) }
+            };
+            if (env->RegisterNatives(bootstrapClass, lifecycleMethods, 2) != JNI_OK ||
+                !describeAndClearJavaException(env).empty()) {
+                discordRpcDiagnostic("jni.lifecycle.register.failed");
+                break;
+            }
+            discordRpcDiagnostic("jni.lifecycle.register.success");
+
+            JNINativeMethod lifecycleMethods[] = {
                 { const_cast<char*>("nativeOnActivityStopped"), const_cast<char*>("()V"),
                   reinterpret_cast<void*>(nativeOnActivityStopped) },
                 { const_cast<char*>("nativeOnActivityResumed"), const_cast<char*>("()V"),
@@ -696,6 +707,7 @@ namespace {
     }
 
     void updateAndroidPresence(const RPCOptions& options) {
+        if (!RPCManager::get().isAppActive()) return;
         if (!loadAndroidDiscordBridge()) {
             geode::log::warn("[DRPC-DIAG] Presence update skipped because the bridge is not initialized.");
             return;
@@ -802,7 +814,12 @@ void RPCManager::initRPC() {
 #endif
 }
 
-void RPCManager::setAppActive(bool active) {\n    appActive.store(active);\n    if (!active) {\n        clearRPC();\n    }\n}\n\nvoid RPCManager::clearRPC() {
+void RPCManager::setAppActive(bool active) {\n    appActive.store(active);\n    if (!active) {\n        clearRPC();\n    }\n}\n\nvoid RPCManager::setAppActive(bool active) {
+    appActive.store(active);
+    if (!active) clearRPC();
+}
+
+void RPCManager::clearRPC() {
 #if defined(DRPC_ANDROID_SOCIAL_SDK)
     if (s_clearPresence) {
         geode::log::info("[DRPC-DIAG] Clearing Rich Presence.");
@@ -817,6 +834,7 @@ void RPCManager::setAppActive(bool active) {\n    appActive.store(active);\n    
 
 void RPCManager::setRPC(RPCOptions options) {
 #if defined(DRPC_ANDROID_SOCIAL_SDK)
+    if (!isAppActive()) return;
     if (options == currentOptions) return;
     currentOptions = options;
     // Observer can run while Geometry Dash is still loading. Cache its latest
