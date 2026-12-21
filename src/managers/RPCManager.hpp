@@ -1,6 +1,7 @@
 #pragma once
 #include <Geode/Geode.hpp>
 #include <ctime>
+#include <atomic>
 
 enum LevelDifficulty {
     NA,
@@ -70,6 +71,7 @@ struct RPCOptions {
 class RPCManager {
 protected:
     bool hasInitializedRPC = false;
+    std::atomic_bool appActive{true};
     RPCOptions currentOptions;
     RPCManager() : startTime(std::time(nullptr)) {}
 public:
@@ -85,6 +87,8 @@ public:
     time_t startTime;
 
     void initRPC();
+    void setAppActive(bool active);
+    bool isAppActive() const { return appActive.load(); }
     void clearRPC();
     void setRPC(RPCOptions options);
 
