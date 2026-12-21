@@ -8,6 +8,18 @@
 #include <optional>
 #include <string>
 
+/*
+ * Discord Social SDK's Android binary does not export the voice-only
+ * VoiceStateHandle drop routine, although discordpp.h references it from
+ * the C++ wrapper. This mod never creates or exposes voice handles; the
+ * only wrapper instance created by discordpp.h is its invalid null object.
+ * Provide the no-op destructor hook so loading the RPC-only bridge does not
+ * require an unavailable Android voice symbol.
+ */
+extern "C" void Discord_VoiceStateHandle_Drop(Discord_VoiceStateHandle* self) {
+    if (self) self->opaque = nullptr;
+}
+
 namespace {
     std::shared_ptr<discordpp::Client> s_client;
     DrpcBridgeDispatch s_dispatch = nullptr;
