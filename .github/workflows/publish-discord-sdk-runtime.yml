@@ -2,6 +2,10 @@ name: Publish Discord Android native runtime asset
 
 on:
   workflow_dispatch:
+  push:
+    branches: ["android64-sdk-runtime-download"]
+    paths:
+      - ".github/workflows/publish-discord-sdk-runtime.yml"
 
 permissions:
   contents: write
