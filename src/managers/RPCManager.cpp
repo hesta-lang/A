@@ -5,7 +5,10 @@
 #include "DiscordBridge.hpp"
 #include <dlfcn.h>
 #include <filesystem>
+#include <string>
 #include <vector>
+#include <jni.h>
+#include <Geode/cocos/platform/android/jni/JniHelper.h>
 #elif !defined(DRPC_ANDROID_NO_PRESENCE)
 #include <discord-rpc.hpp>
 #endif
@@ -30,8 +33,12 @@ namespace {
     );
     using ClearPresenceFn = void (*)();
 
-    void* s_sdkHandle = nullptr;
     void* s_bridgeHandle = nullptr;
+    jobject s_sdkClassLoader = nullptr;
+    jclass s_sdkBootstrapClass = nullptr;
+    bool s_javaSdkInitialized = false;
+    std::filesystem::path s_nativeRuntimeDir;
+    std::filesystem::path s_nativeLibraryDir;
     bool s_bridgeInitialized = false;
     InitializeFn s_initialize = nullptr;
     RunCallbacksFn s_runCallbacks = nullptr;
@@ -63,6 +70,421 @@ namespace {
         }
     }
 
+
+    std::string describeAndClearJavaException(JNIEnv* env) {
+        if (!env || !env->ExceptionCheck()) return {};
+        jthrowable exception = env->ExceptionOccurred();
+        env->ExceptionClear();
+        std::string description = "Java exception";
+        if (exception) {
+            jclass throwableClass = env->GetObjectClass(exception);
+            if (throwableClass) {
+                jmethodID toString = env->GetMethodID(throwableClass, "toString", "()Ljava/lang/String;");
+                if (toString && !env->ExceptionCheck()) {
+                    auto value = static_cast<jstring>(env->CallObjectMethod(exception, toString));
+                    if (!env->ExceptionCheck() && value) {
+                        const char* chars = env->GetStringUTFChars(value, nullptr);
+                        if (chars) {
+                            description = chars;
+                            env->ReleaseStringUTFChars(value, chars);
+                        }
+                        env->DeleteLocalRef(value);
+                    }
+                }
+                if (env->ExceptionCheck()) env->ExceptionClear();
+                env->DeleteLocalRef(throwableClass);
+            }
+            env->DeleteLocalRef(exception);
+        }
+        return description;
+    }
+
+    jobject findAndroidActivity(JNIEnv* env, jclass activityClass) {
+        struct MethodCandidate {
+            const char* className;
+            const char* methodName;
+            const char* signature;
+        };
+        static constexpr MethodCandidate methods[] = {
+            {"org/cocos2dx/lib/Cocos2dxActivity", "getContext", "()Landroid/content/Context;"},
+            {"org/cocos2dx/lib/Cocos2dxHelper", "getActivity", "()Lorg/cocos2dx/lib/Cocos2dxActivity;"},
+            {"org/cocos2dx/lib/Cocos2dxHelper", "getActivity", "()Landroid/app/Activity;"},
+            {"org/cocos2dx/lib/Cocos2dxHelper", "getContext", "()Landroid/content/Context;"},
+            {"com/geode/launcher/GeometryDashActivity", "getContext", "()Landroid/content/Context;"}
+        };
+
+        for (const auto& candidate : methods) {
+            jclass owner = env->FindClass(candidate.className);
+            if (describeAndClearJavaException(env).size() || !owner) continue;
+            jmethodID method = env->GetStaticMethodID(owner, candidate.methodName, candidate.signature);
+            if (describeAndClearJavaException(env).size() || !method) {
+                env->DeleteLocalRef(owner);
+                continue;
+            }
+            jobject result = env->CallStaticObjectMethod(owner, method);
+            const auto exception = describeAndClearJavaException(env);
+            env->DeleteLocalRef(owner);
+            if (!exception.empty()) {
+                geode::log::warn("[DRPC-DIAG] Activity lookup {}.{} failed: {}",
+                    candidate.className, candidate.methodName, exception);
+                continue;
+            }
+            if (result && env->IsInstanceOf(result, activityClass)) {
+                geode::log::info("[DRPC-DIAG] Activity obtained from {}.{}.",
+                    candidate.className, candidate.methodName);
+                return result;
+            }
+            if (result) env->DeleteLocalRef(result);
+        }
+
+        // Fallback for game/launcher builds that expose the Activity only in a
+        // static field. Restrict the scan to known game/Geode classes.
+        jclass classClass = env->FindClass("java/lang/Class");
+        if (describeAndClearJavaException(env).size() || !classClass) return nullptr;
+        jclass fieldClass = env->FindClass("java/lang/reflect/Field");
+        if (describeAndClearJavaException(env).size() || !fieldClass) {
+            env->DeleteLocalRef(classClass);
+            return nullptr;
+        }
+        jclass modifierClass = env->FindClass("java/lang/reflect/Modifier");
+        if (describeAndClearJavaException(env).size() || !modifierClass) {
+            env->DeleteLocalRef(fieldClass);
+            env->DeleteLocalRef(classClass);
+            return nullptr;
+        }
+
+        jmethodID getFields = env->GetMethodID(classClass, "getDeclaredFields", "()[Ljava/lang/reflect/Field;");
+        jmethodID getModifiers = env->GetMethodID(fieldClass, "getModifiers", "()I");
+        jmethodID setAccessible = env->GetMethodID(fieldClass, "setAccessible", "(Z)V");
+        jmethodID getField = env->GetMethodID(fieldClass, "get", "(Ljava/lang/Object;)Ljava/lang/Object;");
+        jmethodID isStatic = env->GetStaticMethodID(modifierClass, "isStatic", "(I)Z");
+        if (!getFields || !getModifiers || !setAccessible || !getField || !isStatic ||
+            !describeAndClearJavaException(env).empty()) {
+            env->DeleteLocalRef(modifierClass);
+            env->DeleteLocalRef(fieldClass);
+            env->DeleteLocalRef(classClass);
+            return nullptr;
+        }
+
+        static constexpr const char* classes[] = {
+            "org/cocos2dx/lib/Cocos2dxActivity",
+            "org/cocos2dx/lib/Cocos2dxHelper",
+            "com/customRobTop/BaseRobTopActivity",
+            "com/customRobTop/DefaultRobTopActivity",
+            "com/geode/launcher/GeometryDashActivity",
+            "com/geode/launcher/utils/GeodeUtils"
+        };
+        jobject found = nullptr;
+        for (const char* name : classes) {
+            jclass owner = env->FindClass(name);
+            if (describeAndClearJavaException(env).size() || !owner) continue;
+            auto fields = static_cast<jobjectArray>(env->CallObjectMethod(owner, getFields));
+            if (!describeAndClearJavaException(env).empty() || !fields) {
+                env->DeleteLocalRef(owner);
+                continue;
+            }
+            const jsize count = env->GetArrayLength(fields);
+            for (jsize index = 0; index < count && !found; ++index) {
+                jobject field = env->GetObjectArrayElement(fields, index);
+                if (!field) continue;
+                jint modifiers = env->CallIntMethod(field, getModifiers);
+                if (!describeAndClearJavaException(env).empty()) {
+                    env->DeleteLocalRef(field);
+                    continue;
+                }
+                const bool staticField = env->CallStaticBooleanMethod(modifierClass, isStatic, modifiers);
+                if (!describeAndClearJavaException(env).empty() || !staticField) {
+                    env->DeleteLocalRef(field);
+                    continue;
+                }
+                env->CallVoidMethod(field, setAccessible, JNI_TRUE);
+                if (!describeAndClearJavaException(env).empty()) {
+                    env->DeleteLocalRef(field);
+                    continue;
+                }
+                jobject value = env->CallObjectMethod(field, getField, nullptr);
+                if (!describeAndClearJavaException(env).empty() || !value) {
+                    if (value) env->DeleteLocalRef(value);
+                    env->DeleteLocalRef(field);
+                    continue;
+                }
+                if (env->IsInstanceOf(value, activityClass)) {
+                    found = value;
+                    geode::log::info("[DRPC-DIAG] Activity found in static field of {}.", name);
+                } else {
+                    env->DeleteLocalRef(value);
+                }
+                env->DeleteLocalRef(field);
+            }
+            env->DeleteLocalRef(fields);
+            env->DeleteLocalRef(owner);
+            if (found) break;
+        }
+        env->DeleteLocalRef(modifierClass);
+        env->DeleteLocalRef(fieldClass);
+        env->DeleteLocalRef(classClass);
+        return found;
+    }
+
+    bool initializeAndroidJavaSdk() {
+        if (s_javaSdkInitialized && s_sdkClassLoader && s_sdkBootstrapClass) return true;
+        discordRpcDiagnostic("jni.bootstrap.begin");
+
+        JavaVM* vm = cocos2d::JniHelper::getJavaVM();
+        if (!vm) {
+            discordRpcDiagnostic("jni.vm.missing");
+            geode::log::error("[DRPC-DIAG] Android JavaVM is unavailable.");
+            return false;
+        }
+
+        JNIEnv* env = nullptr;
+        bool attached = false;
+        const jint envStatus = vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
+        if (envStatus == JNI_EDETACHED) {
+            if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) {
+                discordRpcDiagnostic("jni.thread.attach.failed");
+                geode::log::error("[DRPC-DIAG] Could not attach native thread to Android JVM.");
+                return false;
+            }
+            attached = true;
+        } else if (envStatus != JNI_OK || !env) {
+            discordRpcDiagnostic("jni.environment.failed", std::to_string(envStatus));
+            geode::log::error("[DRPC-DIAG] Could not obtain JNIEnv: {}.", envStatus);
+            return false;
+        }
+
+        bool success = false;
+        jclass activityClass = nullptr;
+        jobject activity = nullptr;
+        jobject classLoader = nullptr;
+        jobject dexLoader = nullptr;
+        jclass bootstrapClass = nullptr;
+        jstring dexPathString = nullptr;
+        jstring optimizedPathString = nullptr;
+        jstring nativePathString = nullptr;
+        jstring classNameString = nullptr;
+        jstring codeCachePathString = nullptr;
+        jobject codeCacheFile = nullptr;
+
+        do {
+            activityClass = env->FindClass("android/app/Activity");
+            auto exception = describeAndClearJavaException(env);
+            if (!activityClass || !exception.empty()) {
+                discordRpcDiagnostic("jni.activity.class.failed", exception);
+                break;
+            }
+
+            activity = findAndroidActivity(env, activityClass);
+            if (!activity) {
+                discordRpcDiagnostic("jni.activity.not_found");
+                geode::log::error("[DRPC-DIAG] Could not locate Geometry Dash's Android Activity.");
+                break;
+            }
+            discordRpcDiagnostic("jni.activity.found");
+
+            jclass contextClass = env->FindClass("android/content/Context");
+            exception = describeAndClearJavaException(env);
+            if (!contextClass || !exception.empty()) {
+                discordRpcDiagnostic("jni.context.class.failed", exception);
+                break;
+            }
+            jmethodID getClassLoader = env->GetMethodID(contextClass, "getClassLoader", "()Ljava/lang/ClassLoader;");
+            jmethodID getCodeCacheDir = env->GetMethodID(contextClass, "getCodeCacheDir", "()Ljava/io/File;");
+            exception = describeAndClearJavaException(env);
+            if (!getClassLoader || !getCodeCacheDir || !exception.empty()) {
+                discordRpcDiagnostic("jni.context.methods.failed", exception);
+                env->DeleteLocalRef(contextClass);
+                break;
+            }
+
+            classLoader = env->CallObjectMethod(activity, getClassLoader);
+            exception = describeAndClearJavaException(env);
+            if (!classLoader || !exception.empty()) {
+                discordRpcDiagnostic("jni.parent_classloader.failed", exception);
+                env->DeleteLocalRef(contextClass);
+                break;
+            }
+
+            codeCacheFile = env->CallObjectMethod(activity, getCodeCacheDir);
+            exception = describeAndClearJavaException(env);
+            env->DeleteLocalRef(contextClass);
+            if (!codeCacheFile || !exception.empty()) {
+                discordRpcDiagnostic("jni.code_cache_dir.failed", exception);
+                break;
+            }
+            jclass fileClass = env->FindClass("java/io/File");
+            exception = describeAndClearJavaException(env);
+            if (!fileClass || !exception.empty()) {
+                discordRpcDiagnostic("jni.file.class.failed", exception);
+                break;
+            }
+            jmethodID getAbsolutePath = env->GetMethodID(fileClass, "getAbsolutePath", "()Ljava/lang/String;");
+            exception = describeAndClearJavaException(env);
+            if (!getAbsolutePath || !exception.empty()) {
+                discordRpcDiagnostic("jni.file.path_method.failed", exception);
+                env->DeleteLocalRef(fileClass);
+                break;
+            }
+            codeCachePathString = static_cast<jstring>(env->CallObjectMethod(codeCacheFile, getAbsolutePath));
+            exception = describeAndClearJavaException(env);
+            env->DeleteLocalRef(fileClass);
+            if (!codeCachePathString || !exception.empty()) {
+                discordRpcDiagnostic("jni.code_cache_path.failed", exception);
+                break;
+            }
+            const char* codeCacheChars = env->GetStringUTFChars(codeCachePathString, nullptr);
+            if (!codeCacheChars) {
+                discordRpcDiagnostic("jni.code_cache_path.string_failed");
+                break;
+            }
+            const std::filesystem::path codeCachePath(codeCacheChars);
+            env->ReleaseStringUTFChars(codeCachePathString, codeCacheChars);
+
+            const auto configDirectory = std::filesystem::path(geode::Mod::get()->getConfigDir().string()) / "discord-rpc";
+            const auto resourceDirectory = std::filesystem::path(geode::Mod::get()->getResourcesDir().string());
+            s_nativeRuntimeDir = codeCachePath / "discord-rpc";
+            s_nativeLibraryDir = s_nativeRuntimeDir / "lib";
+            const auto dexPath = s_nativeRuntimeDir / "discord_social_sdk.dex";
+            const auto optimizedDirectory = s_nativeRuntimeDir / "opt";
+            const auto sdkSource = configDirectory / "libdiscord_partner_sdk.so";
+            const auto dexSource = configDirectory / "discord_social_sdk.dex";
+            const auto bridgeSource = resourceDirectory / "libdiscord_rpc_bridge.so";
+
+            std::error_code fsError;
+            std::filesystem::create_directories(optimizedDirectory, fsError);
+            if (!fsError) std::filesystem::create_directories(s_nativeLibraryDir, fsError);
+            if (fsError) {
+                discordRpcDiagnostic("jni.runtime_dirs.failed", fsError.message());
+                break;
+            }
+            discordRpcDiagnostic("jni.runtime_dirs.created");
+
+            auto stageFile = [&](const std::filesystem::path& source, const std::filesystem::path& destination,
+                                 const char* stage) -> bool {
+                if (!std::filesystem::is_regular_file(source)) {
+                    discordRpcDiagnostic(std::string(stage) + ".source_missing", source.string());
+                    return false;
+                }
+                std::error_code copyError;
+                std::filesystem::copy_file(source, destination, std::filesystem::copy_options::overwrite_existing, copyError);
+                if (copyError) {
+                    discordRpcDiagnostic(std::string(stage) + ".copy_failed", copyError.message());
+                    return false;
+                }
+                discordRpcDiagnostic(std::string(stage) + ".copied", destination.string());
+                return true;
+            };
+
+            if (!stageFile(dexSource, dexPath, "jni.dex")) break;
+            if (!stageFile(sdkSource, s_nativeLibraryDir / "libdiscord_partner_sdk.so", "jni.sdk_native")) break;
+            if (!stageFile(bridgeSource, s_nativeLibraryDir / "libdiscord_rpc_bridge.so", "jni.bridge")) break;
+
+            jclass dexClassLoaderClass = env->FindClass("dalvik/system/DexClassLoader");
+            exception = describeAndClearJavaException(env);
+            if (!dexClassLoaderClass || !exception.empty()) {
+                discordRpcDiagnostic("jni.dexclassloader.class.failed", exception);
+                break;
+            }
+            jmethodID dexConstructor = env->GetMethodID(
+                dexClassLoaderClass, "<init>",
+                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/ClassLoader;)V"
+            );
+            exception = describeAndClearJavaException(env);
+            if (!dexConstructor || !exception.empty()) {
+                discordRpcDiagnostic("jni.dexclassloader.constructor.failed", exception);
+                env->DeleteLocalRef(dexClassLoaderClass);
+                break;
+            }
+
+            dexPathString = env->NewStringUTF(dexPath.string().c_str());
+            optimizedPathString = env->NewStringUTF(optimizedDirectory.string().c_str());
+            nativePathString = env->NewStringUTF(s_nativeLibraryDir.string().c_str());
+            if (!dexPathString || !optimizedPathString || !nativePathString) {
+                exception = describeAndClearJavaException(env);
+                discordRpcDiagnostic("jni.dexclassloader.paths.failed", exception);
+                env->DeleteLocalRef(dexClassLoaderClass);
+                break;
+            }
+
+            dexLoader = env->NewObject(
+                dexClassLoaderClass, dexConstructor,
+                dexPathString, optimizedPathString, nativePathString, classLoader
+            );
+            exception = describeAndClearJavaException(env);
+            env->DeleteLocalRef(dexClassLoaderClass);
+            if (!dexLoader || !exception.empty()) {
+                discordRpcDiagnostic("jni.dexclassloader.create.failed", exception);
+                break;
+            }
+            discordRpcDiagnostic("jni.dexclassloader.created");
+
+            jclass loaderClass = env->FindClass("java/lang/ClassLoader");
+            exception = describeAndClearJavaException(env);
+            if (!loaderClass || !exception.empty()) {
+                discordRpcDiagnostic("jni.classloader.class.failed", exception);
+                break;
+            }
+            jmethodID loadClass = env->GetMethodID(loaderClass, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
+            exception = describeAndClearJavaException(env);
+            env->DeleteLocalRef(loaderClass);
+            if (!loadClass || !exception.empty()) {
+                discordRpcDiagnostic("jni.classloader.load_method.failed", exception);
+                break;
+            }
+
+            classNameString = env->NewStringUTF("com.hesta.discordrpc.DiscordSdkBootstrap");
+            bootstrapClass = static_cast<jclass>(env->CallObjectMethod(dexLoader, loadClass, classNameString));
+            exception = describeAndClearJavaException(env);
+            if (!bootstrapClass || !exception.empty()) {
+                discordRpcDiagnostic("jni.bootstrap.class_load.failed", exception);
+                break;
+            }
+            discordRpcDiagnostic("jni.bootstrap.class_loaded");
+
+            jmethodID initialize = env->GetStaticMethodID(bootstrapClass, "initialize", "(Landroid/app/Activity;)V");
+            exception = describeAndClearJavaException(env);
+            if (!initialize || !exception.empty()) {
+                discordRpcDiagnostic("jni.bootstrap.method_missing", exception);
+                break;
+            }
+
+            discordRpcDiagnostic("jni.sdk.java_initialize.begin");
+            env->CallStaticVoidMethod(bootstrapClass, initialize, activity);
+            exception = describeAndClearJavaException(env);
+            if (!exception.empty()) {
+                discordRpcDiagnostic("jni.sdk.java_initialize.failed", exception);
+                geode::log::error("[DRPC-DIAG] Discord Java SDK initialization threw: {}", exception);
+                break;
+            }
+
+            s_sdkClassLoader = env->NewGlobalRef(dexLoader);
+            s_sdkBootstrapClass = static_cast<jclass>(env->NewGlobalRef(bootstrapClass));
+            if (!s_sdkClassLoader || !s_sdkBootstrapClass) {
+                exception = describeAndClearJavaException(env);
+                discordRpcDiagnostic("jni.global_refs.failed", exception);
+                break;
+            }
+            s_javaSdkInitialized = true;
+            discordRpcDiagnostic("jni.sdk.java_initialize.success");
+            success = true;
+        } while (false);
+
+        if (classNameString) env->DeleteLocalRef(classNameString);
+        if (nativePathString) env->DeleteLocalRef(nativePathString);
+        if (optimizedPathString) env->DeleteLocalRef(optimizedPathString);
+        if (dexPathString) env->DeleteLocalRef(dexPathString);
+        if (bootstrapClass) env->DeleteLocalRef(bootstrapClass);
+        if (dexLoader) env->DeleteLocalRef(dexLoader);
+        if (classLoader) env->DeleteLocalRef(classLoader);
+        if (codeCachePathString) env->DeleteLocalRef(codeCachePathString);
+        if (codeCacheFile) env->DeleteLocalRef(codeCacheFile);
+        if (activity) env->DeleteLocalRef(activity);
+        if (activityClass) env->DeleteLocalRef(activityClass);
+        if (attached) vm->DetachCurrentThread();
+        if (!success && env->ExceptionCheck()) env->ExceptionClear();
+        return success;
+    }
+
     template <typename T>
     bool loadBridgeSymbol(T& output, const char* name) {
         output = reinterpret_cast<T>(dlsym(s_bridgeHandle, name));
@@ -75,72 +497,53 @@ namespace {
 
     bool loadAndroidDiscordBridge() {
         if (s_bridgeHandle) return s_bridgeInitialized;
+        discordRpcDiagnostic("native.bridge.load.begin");
 
-        namespace fs = std::filesystem;
-        const auto resources = geode::Mod::get()->getResourcesDir();
-        const auto config = geode::Mod::get()->getConfigDir();
-        const fs::path resourceDir(resources.string());
-        const fs::path configDir = fs::path(config.string()) / "discord-rpc";
-        const fs::path runtimeDir = configDir / "runtime";
-
-        std::error_code error;
-        fs::create_directories(runtimeDir, error);
-        if (error) {
-            geode::log::error("Discord RPC: cannot create private runtime directory: {}", error.message());
+        if (!s_javaSdkInitialized && !initializeAndroidJavaSdk()) {
+            discordRpcDiagnostic("native.bridge.blocked.java_sdk_failed");
+            geode::log::error("[DRPC-DIAG] Native bridge loading stopped because Java SDK initialization failed.");
             return false;
         }
 
-        const auto sdkPath = configDir / "libdiscord_partner_sdk.so";
-        if (!fs::is_regular_file(sdkPath)) {
-            geode::log::error("Discord RPC: native SDK file is missing: {}", sdkPath.string());
+        const auto bridgePath = s_nativeLibraryDir / "libdiscord_rpc_bridge.so";
+        const auto sdkPath = s_nativeLibraryDir / "libdiscord_partner_sdk.so";
+        if (!std::filesystem::is_regular_file(bridgePath) || !std::filesystem::is_regular_file(sdkPath)) {
+            discordRpcDiagnostic("native.runtime_files.missing");
+            geode::log::error("[DRPC-DIAG] Native SDK or bridge is missing from the private code-cache directory.");
             return false;
         }
 
-        // Load the downloaded SDK first and publish its symbols globally. The
-        // bridge intentionally has no DT_NEEDED entry for this SDK; its imports
-        // are resolved by Android's dynamic linker from this global handle.
-        if (!s_sdkHandle) {
-            dlerror();
-            s_sdkHandle = dlopen(sdkPath.c_str(), RTLD_NOW | RTLD_GLOBAL);
-            if (!s_sdkHandle) {
-                geode::log::error("Discord RPC: failed to load downloaded SDK {}: {}",
-                    sdkPath.string(), dlerror());
-                return false;
-            }
-            geode::log::info("Discord RPC: downloaded Discord Social SDK loaded globally.");
-        }
-
-        const auto bridgeSource = resourceDir / "libdiscord_rpc_bridge.so";
-        const auto bridgeDestination = runtimeDir / "libdiscord_rpc_bridge.so";
-        if (!fs::exists(bridgeSource)) {
-            geode::log::error("Discord RPC: packaged bridge is missing: {}", bridgeSource.string());
-            return false;
-        }
-        fs::copy_file(bridgeSource, bridgeDestination, fs::copy_options::overwrite_existing, error);
-        if (error) {
-            geode::log::error("Discord RPC: failed to stage bridge: {}", error.message());
-            return false;
-        }
-
-        const auto bridgePath = (runtimeDir / "libdiscord_rpc_bridge.so").string();
+        // Java's DexClassLoader already loaded the same SDK with System.loadLibrary.
+        // The bridge has a real DT_NEEDED dependency and $ORIGIN RUNPATH, so Bionic
+        // resolves it from this private directory instead of relying on unresolved
+        // global symbols or linker flags that suppress missing imports.
+        discordRpcDiagnostic("native.bridge.dlopen.begin", bridgePath.string());
         dlerror();
         s_bridgeHandle = dlopen(bridgePath.c_str(), RTLD_NOW | RTLD_LOCAL);
         if (!s_bridgeHandle) {
-            geode::log::error("Discord RPC: dlopen failed for {}: {}", bridgePath, dlerror());
+            const char* error = dlerror();
+            discordRpcDiagnostic("native.bridge.dlopen.failed", error ? error : "unknown dlopen error");
+            geode::log::error("[DRPC-DIAG] dlopen failed for {}: {}",
+                bridgePath.string(), error ? error : "unknown error");
             return false;
         }
+        discordRpcDiagnostic("native.bridge.dlopen.success");
 
         if (!loadBridgeSymbol(s_initialize, "drpc_bridge_initialize") ||
             !loadBridgeSymbol(s_runCallbacks, "drpc_bridge_run_callbacks") ||
             !loadBridgeSymbol(s_updatePresence, "drpc_bridge_update_presence") ||
             !loadBridgeSymbol(s_clearPresence, "drpc_bridge_clear_presence")) {
+            discordRpcDiagnostic("native.bridge.symbols.failed");
             dlclose(s_bridgeHandle);
             s_bridgeHandle = nullptr;
             return false;
         }
+        discordRpcDiagnostic("native.bridge.symbols.success");
 
+        discordRpcDiagnostic("native.bridge.initialize.begin");
         if (!s_initialize(APPLICATION_ID, dispatchDiscordTask, logDiscordSdkMessage)) {
-            geode::log::error("Discord Social SDK initialization failed. Verify SDK version and Discord installation.");
+            discordRpcDiagnostic("native.bridge.initialize.failed");
+            geode::log::error("[DRPC-DIAG] Discord Social SDK C++ client initialization failed.");
             dlclose(s_bridgeHandle);
             s_bridgeHandle = nullptr;
             s_initialize = nullptr;
@@ -150,7 +553,8 @@ namespace {
             return false;
         }
         s_bridgeInitialized = true;
-        geode::log::info("Discord Social SDK bridge loaded from the .geode package.");
+        discordRpcDiagnostic("native.bridge.initialize.success");
+        geode::log::info("[DRPC-DIAG] Discord Social SDK Java loader and native bridge initialized.");
         return true;
     }
 
