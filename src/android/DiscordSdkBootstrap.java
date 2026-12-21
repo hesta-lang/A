@@ -1,6 +1,8 @@
 package com.hesta.discordrpc;
 
-import android.app.Activity;\nimport android.app.Application;\nimport android.os.Bundle;
+import android.app.Activity;
+import android.app.Application;
+import android.os.Bundle;
 import android.util.Log;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -17,9 +19,14 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public final class DiscordSdkBootstrap {
     private static final String TAG = "GeodeDiscordRPC";
-    private static volatile boolean initialized;\n    private static volatile boolean lifecycleCallbacksRegistered;\n\n    private static native void nativeOnActivityStopped();\n    private static native void nativeOnActivityResumed();
+    private static volatile boolean initialized;
+    private static volatile boolean lifecycleCallbacksRegistered;
 
-    private DiscordSdkBootstrap() {}\n
+    private static native void nativeOnActivityStopped();
+    private static native void nativeOnActivityResumed();
+
+    private DiscordSdkBootstrap() {}
+
     private static void registerLifecycleCallbacks(Activity activity) {
         if (lifecycleCallbacksRegistered) return;
         final Application application = activity.getApplication();
