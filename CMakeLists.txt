@@ -69,7 +69,16 @@ if (ANDROID)
         # the AAR-matched SDK from the private runtime directory with RTLD_GLOBAL
         # before dlopen() opens this bridge. This avoids linking against the
         # prebuilt SDK binary, which the current Android NDK linker rejects.
+        # discordpp.h emits wrappers for the full Social SDK API, including
+        # optional voice APIs that are not exported by the Android runtime.
+        # Isolate functions/data so the linker can discard unused wrappers;
+        # this keeps Rich Presence-only builds free of unresolved voice symbols.
+        target_compile_options(discord_rpc_bridge PRIVATE
+            -ffunction-sections
+            -fdata-sections
+        )
         target_link_options(discord_rpc_bridge PRIVATE
+            "-Wl,--gc-sections"
             "-Wl,--unresolved-symbols=ignore-all"
             "-Wl,--allow-shlib-undefined"
             "-Wl,-rpath,$ORIGIN"
