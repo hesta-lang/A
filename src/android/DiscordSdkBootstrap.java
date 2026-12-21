@@ -1,6 +1,6 @@
 package com.hesta.discordrpc;
 
-import android.app.Activity;
+import android.app.Activity;\nimport android.app.Application;\nimport android.os.Bundle;
 import android.util.Log;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -17,9 +17,30 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public final class DiscordSdkBootstrap {
     private static final String TAG = "GeodeDiscordRPC";
-    private static volatile boolean initialized;
+    private static volatile boolean initialized;\n    private static volatile boolean lifecycleCallbacksRegistered;\n\n    private static native void nativeOnActivityStopped();\n    private static native void nativeOnActivityResumed();
 
-    private DiscordSdkBootstrap() {}
+    private DiscordSdkBootstrap() {}\n
+    private static void registerLifecycleCallbacks(Activity activity) {
+        if (lifecycleCallbacksRegistered) return;
+        final Application application = activity.getApplication();
+        application.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
+            @Override public void onActivityCreated(Activity a, Bundle state) {}
+            @Override public void onActivityStarted(Activity a) {}
+            @Override public void onActivityResumed(Activity a) {
+                if (a == activity) nativeOnActivityResumed();
+            }
+            @Override public void onActivityPaused(Activity a) {}
+            @Override public void onActivityStopped(Activity a) {
+                if (a == activity) nativeOnActivityStopped();
+            }
+            @Override public void onActivitySaveInstanceState(Activity a, Bundle state) {}
+            @Override public void onActivityDestroyed(Activity a) {}
+        });
+        lifecycleCallbacksRegistered = true;
+        Log.i(TAG, "[DRPC-DIAG] Android activity lifecycle callbacks registered");
+    }
+
+
 
     public static void initialize(final Activity activity) {
         if (activity == null) {
