@@ -12,3 +12,7 @@ void discordRpcDiagnostic(std::string_view stage, std::string_view detail = {});
 // only missing/invalid assets. Creates the runtime directory and sdk.json.
 // The callback is invoked on Geode's main thread after setup completes.
 void ensureDiscordSDKRuntime(std::function<void(bool)> callback);
+
+// Opens a manual, read-only integrity check for the AAR, ARM64 shared library,
+// and generated DEX. This never downloads or modifies files.
+void showDiscordSDKFileCheck();
