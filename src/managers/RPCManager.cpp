@@ -500,12 +500,20 @@ namespace {
                 { const_cast<char*>("nativeOnActivityResumed"), const_cast<char*>("()V"), reinterpret_cast<void*>(nativeOnActivityResumed) },
                 { const_cast<char*>("nativeOnActivityDestroyed"), const_cast<char*>("()V"), reinterpret_cast<void*>(nativeOnActivityDestroyed) }
             };
-            if (env->RegisterNatives(bootstrapClass, lifecycleMethods, 3) != JNI_OK ||
-                !describeAndClearJavaException(env).empty()) {
-                discordRpcDiagnostic("jni.lifecycle.register.failed");
+            const jint lifecycleRegisterResult = env->RegisterNatives(bootstrapClass, lifecycleMethods, 3);
+            const std::string lifecycleRegisterException = describeAndClearJavaException(env);
+            if (lifecycleRegisterResult != JNI_OK || !lifecycleRegisterException.empty()) {
+                const std::string detail =
+                    "RegisterNatives result=" + std::to_string(lifecycleRegisterResult) +
+                    (lifecycleRegisterException.empty()
+                        ? std::string{}
+                        : "; exception=" + lifecycleRegisterException);
+                discordRpcDiagnostic("jni.lifecycle.register.failed", detail);
+                geode::log::error("[DRPC-DIAG] JNI lifecycle native registration failed: {}", detail);
                 break;
             }
-            discordRpcDiagnostic("jni.lifecycle.register.success");
+            discordRpcDiagnostic("jni.lifecycle.register.success",
+                "registered nativeOnActivityStopped, nativeOnActivityResumed and nativeOnActivityDestroyed");
 
             jmethodID initialize = env->GetStaticMethodID(bootstrapClass, "initialize", "(Landroid/app/Activity;)V");
             exception = describeAndClearJavaException(env);
