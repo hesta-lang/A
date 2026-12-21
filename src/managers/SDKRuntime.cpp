@@ -6,6 +6,7 @@
 #include <Geode/utils/crypto.hpp>
 
 #include <filesystem>
+#include <chrono>
 #include <fstream>
 #include <mutex>
 #include <span>
@@ -315,7 +316,24 @@ void discordRpcDiagnostic(std::string_view stage, std::string_view detail) {
             error.clear();
             std::filesystem::rename(temporary, marker, error);
         }
-        if (error) log::warn("[DRPC-DIAG] Checkpoint update failed: {}", error.message());
+        if (error) {
+            log::warn("[DRPC-DIAG] Checkpoint update failed: {}", error.message());
+            return;
+        }
+
+        // Keep a chronological, append-only trace as well as the compact
+        // last-stage checkpoint. This lets us see the complete startup/RPC path.
+        const auto events = directory / "events.log";
+        std::ofstream eventOutput(events, std::ios::binary | std::ios::app);
+        if (eventOutput) {
+            const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::system_clock::now().time_since_epoch()
+            ).count();
+            eventOutput << now << " | " << stage;
+            if (!detail.empty()) eventOutput << " | " << detail;
+            eventOutput << '\\n';
+            eventOutput.flush();
+        }
     } catch (const std::exception& exception) {
         log::warn("[DRPC-DIAG] Diagnostic writer exception: {}", exception.what());
     } catch (...) {
