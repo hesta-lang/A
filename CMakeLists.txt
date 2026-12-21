@@ -11,6 +11,7 @@ file(GLOB_RECURSE SOURCES
 )
 
 # The bridge is built separately and loaded with dlopen().
+# Android diagnostics keep an append-only runtime event trace for field testing.
 list(REMOVE_ITEM SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/managers/DiscordBridge.cpp")
 
 add_library(${PROJECT_NAME} SHARED ${SOURCES})
