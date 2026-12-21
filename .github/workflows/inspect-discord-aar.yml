@@ -1,0 +1,96 @@
+name: Inspect Discord Social SDK AAR (Android ARM64)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["android64-sdk-runtime-download"]
+    paths:
+      - ".github/workflows/inspect-discord-aar.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  inspect-aar:
+    name: Inspect AAR contents and Android entry points
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install inspection tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y unzip zipinfo openjdk-17-jdk
+
+      - name: Download and verify official project-pinned AAR
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --retry-delay 2 \
+            "https://github.com/hesta-lang/A/releases/download/discord-sdk-android/discord_partner_sdk.aar" \
+            -o discord_partner_sdk.aar
+          echo "4001d396ee59ee5883440811c965993e63b0c4b7c0010f0d164b84e8508ed978  discord_partner_sdk.aar" | sha256sum --check
+
+      - name: Inspect AAR, DEX-relevant classes, manifest, Prefab and native ELF
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p aar-inspection
+          report="discord-aar-inspection.txt"
+          {
+            echo "=== AAR SHA256 / SIZE ==="
+            sha256sum discord_partner_sdk.aar
+            stat -c '%s bytes' discord_partner_sdk.aar
+            echo
+            echo "=== AAR ENTRY LIST ==="
+            unzip -l discord_partner_sdk.aar
+            echo
+            echo "=== MANIFEST ==="
+            unzip -p discord_partner_sdk.aar AndroidManifest.xml || true
+            echo
+            echo "=== PREFAB / JNI / RESOURCES ENTRIES ==="
+            unzip -Z1 discord_partner_sdk.aar | grep -E '^(prefab/|jni/|res/|R.txt|classes.jar|AndroidManifest.xml)' || true
+            echo
+            echo "=== EXTRACT AAR ==="
+            unzip -q discord_partner_sdk.aar -d aar-inspection
+            echo
+            echo "=== CLASSES.JAR CLASS INDEX ==="
+            if [ -f aar-inspection/classes.jar ]; then
+              jar tf aar-inspection/classes.jar | sort
+              echo
+              echo "=== DISCORD SDK INITIALIZATION CLASSES ==="
+              jar tf aar-inspection/classes.jar | grep -Ei 'DiscordSocialSdkInit|DiscordRpcClient|discord/socialsdk|Discord.*Activity|Application' || true
+              echo
+              echo "=== DISCORD SOCIAL INITIALIZER BYTECODE SIGNATURE ==="
+              class_path="$(jar tf aar-inspection/classes.jar | grep 'com/discord/socialsdk/DiscordSocialSdkInit.class' | head -n 1 || true)"
+              if [ -n "$class_path" ]; then
+                javap -classpath aar-inspection/classes.jar -p -s com.discord.socialsdk.DiscordSocialSdkInit
+              else
+                echo "DiscordSocialSdkInit not found at expected package."
+              fi
+            else
+              echo "classes.jar is absent."
+            fi
+            echo
+            echo "=== PREFAB MODULE METADATA ==="
+            find aar-inspection/prefab -type f -maxdepth 8 -print 2>/dev/null | sort || true
+            echo
+            echo "=== NATIVE LIBRARIES ==="
+            find aar-inspection/jni aar-inspection/prefab -type f -name '*.so' -print 2>/dev/null | sort | while read -r so; do
+              echo "--- $so"
+              file "$so"
+              readelf -h "$so" | grep -E 'Class:|Data:|Machine:' || true
+              readelf -d "$so" | grep -E 'NEEDED|SONAME|RPATH|RUNPATH' || true
+              nm -D --defined-only "$so" 2>/dev/null | grep -Ei 'JNI_OnLoad|Discord.*Init|Discord.*Rpc|Java_.*discord' | head -n 100 || true
+            done
+            echo
+            echo "=== PACKAGE DEPENDENCY HINTS ==="
+            find aar-inspection -maxdepth 5 -type f \( -name '*.pom' -o -name '*.xml' -o -name '*.properties' \) -print -exec sed -n '1,200p' {} \; 2>/dev/null || true
+          } | tee "$report"
+
+      - name: Upload AAR inspection report
+        uses: actions/upload-artifact@v4
+        with:
+          name: discord-social-sdk-aar-inspection
+          path: discord-aar-inspection.txt
+          if-no-files-found: error
+          retention-days: 14
