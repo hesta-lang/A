@@ -46,6 +46,17 @@
 			"buttons": {
 				"check": "Check Files"
 			}
+		},
+		"test-rpc": {
+			"name": "Run Discord RPC AutoTest",
+			"description": "Send a diagnostic Rich Presence to Discord and record the SDK's actual response.",
+			"type": "button",
+			"platforms": [
+				"android"
+			],
+			"buttons": {
+				"test": "Run AutoTest"
+			}
 		}
 	},
 	"resources": {
