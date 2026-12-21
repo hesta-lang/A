@@ -572,23 +572,38 @@ namespace {
         }
 
         void update(float) override {
-            if (s_runCallbacks) s_runCallbacks();
+            if (s_runCallbacks) {
+                if (!s_callbackCheckpointWritten) {
+                    s_callbackCheckpointWritten = true;
+                    discordRpcDiagnostic("rpc.callbacks.first_frame");
+                }
+                s_runCallbacks();
+            }
         }
     };
 
     DiscordCallbackPump* s_callbackPump = nullptr;
+    bool s_callbackCheckpointWritten = false;
+    bool s_firstPresenceUpdateAttempted = false;
 
     void startDiscordCallbackPump() {
+        discordRpcDiagnostic("rpc.callback_pump.create.begin");
         if (!s_callbackPump) {
             s_callbackPump = DiscordCallbackPump::create();
             if (!s_callbackPump) {
-                geode::log::error("Discord RPC: failed to create callback pump.");
+                discordRpcDiagnostic("rpc.callback_pump.create.failed");
+                geode::log::error("[DRPC-DIAG] Failed to create Discord callback pump.");
+            } else {
+                discordRpcDiagnostic("rpc.callback_pump.create.success");
             }
         }
     }
 
     void updateAndroidPresence(const RPCOptions& options) {
-        if (!loadAndroidDiscordBridge()) return;
+        if (!loadAndroidDiscordBridge()) {
+            geode::log::warn("[DRPC-DIAG] Presence update skipped because the bridge is not initialized.");
+            return;
+        }
 
         const auto state = options.state.empty()
             ? RPCManager::get().defaultState : options.state;
@@ -605,6 +620,10 @@ namespace {
             ? options.startTimestamp
             : static_cast<int64_t>(RPCManager::get().startTime);
 
+        if (!s_firstPresenceUpdateAttempted) {
+            s_firstPresenceUpdateAttempted = true;
+            discordRpcDiagnostic("rpc.presence.first_update.begin");
+        }
         if (!s_updatePresence(
             state.empty() ? "Playing Geometry Dash" : state.c_str(),
             details.c_str(),
@@ -620,7 +639,11 @@ namespace {
             buttons.data(),
             buttons.size()
         )) {
-            geode::log::warn("Discord Social SDK rejected the Rich Presence update.");
+            discordRpcDiagnostic("rpc.presence.update.rejected");
+            geode::log::warn("[DRPC-DIAG] Discord Social SDK rejected the Rich Presence update.");
+        } else if (s_firstPresenceUpdateAttempted) {
+            discordRpcDiagnostic("rpc.presence.first_update.submitted");
+            s_firstPresenceUpdateAttempted = false;
         }
     }
 }
@@ -629,22 +652,35 @@ namespace {
 void RPCManager::initRPC() {
     if (hasInitializedRPC) return;
 #if defined(DRPC_ANDROID_SOCIAL_SDK)
+    discordRpcDiagnostic("rpc.init.begin");
     // The SDK may enqueue synchronization work during initialization.
     // Ensure the per-frame callback pump exists before creating the client.
     startDiscordCallbackPump();
     if (!s_callbackPump) {
-        geode::log::error("Discord RPC: callback pump unavailable; SDK initialization skipped.");
+        discordRpcDiagnostic("rpc.callback_pump.unavailable");
+        geode::log::error("[DRPC-DIAG] Callback pump unavailable; SDK initialization skipped.");
         return;
     }
+    discordRpcDiagnostic("rpc.runtime_setup.requested");
     ensureDiscordSDKRuntime([](bool ready) {
         if (!ready) {
-            geode::log::error("Discord Rich Presence runtime download/validation failed; the game will continue without RPC.");
+            discordRpcDiagnostic("rpc.runtime_setup.failed");
+            geode::log::error("[DRPC-DIAG] Discord SDK runtime validation/download failed; the game will continue without RPC.");
             return;
         }
+        discordRpcDiagnostic("rpc.runtime_setup.ready");
+        if (!initializeAndroidJavaSdk()) {
+            discordRpcDiagnostic("rpc.java_sdk.initialize.failed");
+            geode::log::error("[DRPC-DIAG] Android Java SDK bootstrap failed.");
+            return;
+        }
+        discordRpcDiagnostic("rpc.java_sdk.initialize.success");
         if (!loadAndroidDiscordBridge()) {
-            geode::log::error("Discord Rich Presence could not initialize the downloaded Android SDK.");
+            discordRpcDiagnostic("rpc.native_bridge.initialize.failed");
+            geode::log::error("[DRPC-DIAG] Discord native bridge initialization failed.");
             return;
         }
+        discordRpcDiagnostic("rpc.native_bridge.initialize.success");
         RPCManager::get().hasInitializedRPC = true;
         updateAndroidPresence(RPCManager::get().currentOptions);
     });
@@ -672,7 +708,10 @@ void RPCManager::initRPC() {
 
 void RPCManager::clearRPC() {
 #if defined(DRPC_ANDROID_SOCIAL_SDK)
-    if (s_clearPresence) s_clearPresence();
+    if (s_clearPresence) {
+        geode::log::info("[DRPC-DIAG] Clearing Rich Presence.");
+        s_clearPresence();
+    }
 #elif defined(DRPC_ANDROID_NO_PRESENCE)
     currentOptions = RPCOptions{};
 #else
