@@ -801,7 +801,7 @@ void RPCManager::initRPC() {
 #endif
 }
 
-void RPCManager::setAppActive(bool active) {\n    appActive.store(active);\n    if (!active) {\n        clearRPC();\n    }\n}\n\nvoid RPCManager::setAppActive(bool active) {
+void RPCManager::setAppActive(bool active) {
     appActive.store(active);
     if (!active) clearRPC();
 }
