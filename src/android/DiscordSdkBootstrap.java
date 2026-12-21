@@ -24,6 +24,7 @@ public final class DiscordSdkBootstrap {
 
     private static native void nativeOnActivityStopped();
     private static native void nativeOnActivityResumed();
+    private static native void nativeOnActivityDestroyed();
 
     private DiscordSdkBootstrap() {}
 
@@ -41,7 +42,11 @@ public final class DiscordSdkBootstrap {
                 if (a == activity) nativeOnActivityStopped();
             }
             @Override public void onActivitySaveInstanceState(Activity a, Bundle state) {}
-            @Override public void onActivityDestroyed(Activity a) {}
+            @Override public void onActivityDestroyed(Activity a) {
+                // Do not clear when Android merely backgrounds or recreates the
+                // Activity. isFinishing() distinguishes a real user exit.
+                if (a == activity && a.isFinishing()) nativeOnActivityDestroyed();
+            }
         });
         lifecycleCallbacksRegistered = true;
         Log.i(TAG, "[DRPC-DIAG] Android activity lifecycle callbacks registered");
