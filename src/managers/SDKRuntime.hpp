@@ -1,6 +1,12 @@
 #pragma once
 
 #include <functional>
+#include <string_view>
+
+// Persists the latest initialization checkpoint and mirrors it into Geode's log.
+// This is deliberately lightweight so it can also be called immediately before
+// an operation that may crash inside Android/JNI/native linker code.
+void discordRpcDiagnostic(std::string_view stage, std::string_view detail = {});
 
 // Validates manually installed Discord Social SDK files first, then downloads
 // only missing/invalid assets. Creates the runtime directory and sdk.json.
