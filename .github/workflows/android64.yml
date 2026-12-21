@@ -80,7 +80,19 @@ jobs:
             echo "The bridge must resolve SDK symbols from the runtime-loaded global handle, not DT_NEEDED."
             exit 1
           fi
-          echo "Verified: bridge keeps a runtime-only dependency on the Android SDK."
+          bridge_undefined="$(nm -D --undefined-only /tmp/libdiscord_rpc_bridge.so | awk '{print $NF}' | grep '^Discord_' | sort -u || true)"
+          sdk_defined="$(nm -D --defined-only external/discord-social-sdk/libs/arm64-v8a/libdiscord_partner_sdk.so | awk '{print $NF}' | sort -u)"
+          if [ -z "$bridge_undefined" ]; then
+            echo "Bridge has no unresolved Discord C API imports to validate."
+            exit 1
+          fi
+          missing="$(comm -23 <(printf '%s\\n' "$bridge_undefined") <(printf '%s\\n' "$sdk_defined"))"
+          if [ -n "$missing" ]; then
+            echo "SDK does not export every Discord C API symbol required by the bridge:"
+            printf '%s\\n' "$missing"
+            exit 1
+          fi
+          echo "Verified: every Discord C API symbol imported by the bridge is exported by the pinned runtime SDK."
 
       - uses: actions/upload-artifact@v4
         with:
