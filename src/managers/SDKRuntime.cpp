@@ -399,15 +399,15 @@ void checkDiscordSDKFiles() {
     }
 
     std::string missing;
-    if (!aarValid) missing += "\\n• discord_partner_sdk.aar — missing or invalid";
-    if (!libraryValid) missing += "\\n• libdiscord_partner_sdk.so — missing or invalid";
-    if (!dexValid) missing += "\\n• discord_social_sdk.dex — missing or invalid";
+    if (!aarValid) missing += "\n• discord_partner_sdk.aar — missing or invalid";
+    if (!libraryValid) missing += "\n• libdiscord_partner_sdk.so — missing or invalid";
+    if (!dexValid) missing += "\n• discord_social_sdk.dex — missing or invalid";
 
     const auto folder = configDirectory().string();
     FLAlertLayer::create(
         "Discord SDK Files Not Found",
         fmt::format(
-            "The following required files are missing or failed integrity checks:{}\\n\\nPlace the matching files in:\\n{}\\n\\nThis check does not download or modify files.",
+            "The following required files are missing or failed integrity checks:{}\n\nPlace the matching files in:\n{}\n\nThis check does not download or modify files.",
             missing, folder
         ),
         "OK"
