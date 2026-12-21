@@ -33,6 +33,7 @@ namespace {
     );
     using ClearPresenceFn = void (*)();
 
+    void* s_sdkHandle = nullptr;
     void* s_bridgeHandle = nullptr;
     jobject s_sdkClassLoader = nullptr;
     jclass s_sdkBootstrapClass = nullptr;
@@ -513,10 +514,23 @@ namespace {
             return false;
         }
 
-        // Java's DexClassLoader already loaded the same SDK with System.loadLibrary.
-        // The bridge has a real DT_NEEDED dependency and $ORIGIN RUNPATH, so Bionic
-        // resolves it from this private directory instead of relying on unresolved
-        // global symbols or linker flags that suppress missing imports.
+        // DiscordSocialSdkInit has already loaded this exact file through the
+        // DexClassLoader native search path. Re-open it globally so the native
+        // bridge can resolve the SDK C ABI without a DT_NEEDED link-time path.
+        if (!s_sdkHandle) {
+            discordRpcDiagnostic("native.sdk.dlopen_global.begin", sdkPath.string());
+            dlerror();
+            s_sdkHandle = dlopen(sdkPath.c_str(), RTLD_NOW | RTLD_GLOBAL);
+            if (!s_sdkHandle) {
+                const char* error = dlerror();
+                discordRpcDiagnostic("native.sdk.dlopen_global.failed", error ? error : "unknown dlopen error");
+                geode::log::error("[DRPC-DIAG] Could not expose Social SDK symbols globally: {}",
+                    error ? error : "unknown error");
+                return false;
+            }
+            discordRpcDiagnostic("native.sdk.dlopen_global.success");
+        }
+
         discordRpcDiagnostic("native.bridge.dlopen.begin", bridgePath.string());
         dlerror();
         s_bridgeHandle = dlopen(bridgePath.c_str(), RTLD_NOW | RTLD_LOCAL);
