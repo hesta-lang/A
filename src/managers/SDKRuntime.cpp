@@ -331,7 +331,7 @@ void discordRpcDiagnostic(std::string_view stage, std::string_view detail) {
             ).count();
             eventOutput << now << " | " << stage;
             if (!detail.empty()) eventOutput << " | " << detail;
-            eventOutput << '\\n';
+            eventOutput << '\n';
             eventOutput.flush();
         }
     } catch (const std::exception& exception) {
