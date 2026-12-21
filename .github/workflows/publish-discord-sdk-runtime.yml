@@ -1,4 +1,4 @@
-name: Publish Discord Android native runtime asset
+name: Publish Discord Android native and DEX runtime assets
 
 on:
   workflow_dispatch:
@@ -6,6 +6,7 @@ on:
     branches: ["android64-sdk-runtime-download"]
     paths:
       - ".github/workflows/publish-discord-sdk-runtime.yml"
+      - "src/android/DiscordSdkBootstrap.java"
 
 permissions:
   contents: write
@@ -14,37 +15,84 @@ jobs:
   publish-runtime:
     runs-on: ubuntu-latest
     steps:
-      - name: Download and verify Social SDK AAR
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android D8 toolchain
         shell: bash
         run: |
           set -euo pipefail
-          curl -fL --retry 3 \
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Download and verify the pinned Discord Social SDK AAR
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --retry-delay 2 \
             "https://github.com/hesta-lang/A/releases/download/discord-sdk-android/discord_partner_sdk.aar" \
             -o discord_partner_sdk.aar
-          echo "4001d396ee59ee5883440811c965993e63b0c4b7c0010f0d164b84e8508ed978  discord_partner_sdk.aar" | sha256sum -c -
+          echo "4001d396ee59ee5883440811c965993e63b0c4b7c0010f0d164b84e8508ed978  discord_partner_sdk.aar" | sha256sum --check
+          unzip -q discord_partner_sdk.aar -d aar
 
-      - name: Extract ARM64 native library
+      - name: Extract matching ARM64 library and compile SDK Java classes into DEX
         shell: bash
         run: |
           set -euo pipefail
-          unzip -Z1 discord_partner_sdk.aar > aar-entries.txt
-          mapfile -t matches < <(grep -E '(^|/)arm64-v8a/libdiscord_partner_sdk\.so$' aar-entries.txt)
-          if [ "${#matches[@]}" -ne 1 ]; then
-            echo "Expected exactly one ARM64 libdiscord_partner_sdk.so in the AAR."
-            cat aar-entries.txt
-            exit 1
-          fi
-          unzip -p discord_partner_sdk.aar "${matches[0]}" > libdiscord_partner_sdk.so
-          test -s libdiscord_partner_sdk.so
+
+          native_lib="aar/jni/arm64-v8a/libdiscord_partner_sdk.so"
+          sdk_jar="aar/libs/discord_partner_sdk.jar"
+          webrtc_jar="aar/libs/libwebrtc.jar"
+          android_jar="$ANDROID_HOME/platforms/android-35/android.jar"
+          d8="$ANDROID_HOME/build-tools/35.0.0/d8"
+
+          test -s "$native_lib"
+          test -s "$sdk_jar"
+          test -s "$webrtc_jar"
+          test -s "$android_jar"
+          test -x "$d8"
+
+          cp "$native_lib" libdiscord_partner_sdk.so
+          mkdir -p helper-classes dex-out
+          javac -source 8 -target 8 \
+            -classpath "$android_jar:$sdk_jar:$webrtc_jar" \
+            -d helper-classes src/android/DiscordSdkBootstrap.java
+          jar --create --file discord-sdk-bootstrap.jar -C helper-classes .
+
+          "$d8" --min-api 24 --lib "$android_jar" --output dex-out \
+            "$sdk_jar" "$webrtc_jar" discord-sdk-bootstrap.jar
+
+          test -s dex-out/classes.dex
+          cp dex-out/classes.dex discord_social_sdk.dex
+
+          echo "=== AAR-MATCHED ARM64 NATIVE LIBRARY ==="
           file libdiscord_partner_sdk.so
           readelf -h libdiscord_partner_sdk.so | grep -E 'Class:|Machine:'
+          stat -c '%s bytes' libdiscord_partner_sdk.so
           sha256sum libdiscord_partner_sdk.so
 
-      - name: Publish native library to existing SDK release
+          echo "=== RUNTIME SDK DEX ==="
+          file discord_social_sdk.dex
+          stat -c '%s bytes' discord_social_sdk.dex
+          sha256sum discord_social_sdk.dex
+
+          echo "=== REQUIRED SDK INITIALIZER METHOD ==="
+          javap -classpath "$sdk_jar:$webrtc_jar" -p -s com.discord.socialsdk.DiscordSocialSdkInit
+
+      - name: Publish matching runtime assets to the existing SDK release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: discord-sdk-android
-          files: libdiscord_partner_sdk.so
+          files: |
+            libdiscord_partner_sdk.so
+            discord_social_sdk.dex
           fail_on_unmatched_files: true
           overwrite_files: true
         env:
