@@ -45,7 +45,9 @@ namespace {
     std::filesystem::path s_nativeLibraryDir;
     bool s_bridgeInitialized = false;
     void JNICALL nativeOnActivityStopped(JNIEnv*, jclass) {
-        discordRpcDiagnostic("android.activity.stopped", "clearing Discord presence");
+        // Backgrounding is not an exit: pause updates but preserve the last
+        // published Discord activity until the Activity is actually finishing.
+        discordRpcDiagnostic("android.activity.stopped", "preserving Discord presence");
         RPCManager::get().setAppActive(false);
     }
 
@@ -53,6 +55,11 @@ namespace {
         discordRpcDiagnostic("android.activity.resumed", "resuming Discord presence");
         RPCManager::get().setAppActive(true);
         Observer::get().updateRPC();
+    }
+
+    void JNICALL nativeOnActivityDestroyed(JNIEnv*, jclass) {
+        discordRpcDiagnostic("android.activity.destroyed", "clearing Discord presence on final Activity exit");
+        RPCManager::get().clearRPC();
     }
 
     InitializeFn s_initialize = nullptr;
@@ -490,9 +497,10 @@ namespace {
 
             JNINativeMethod lifecycleMethods[] = {
                 { const_cast<char*>("nativeOnActivityStopped"), const_cast<char*>("()V"), reinterpret_cast<void*>(nativeOnActivityStopped) },
-                { const_cast<char*>("nativeOnActivityResumed"), const_cast<char*>("()V"), reinterpret_cast<void*>(nativeOnActivityResumed) }
+                { const_cast<char*>("nativeOnActivityResumed"), const_cast<char*>("()V"), reinterpret_cast<void*>(nativeOnActivityResumed) },
+                { const_cast<char*>("nativeOnActivityDestroyed"), const_cast<char*>("()V"), reinterpret_cast<void*>(nativeOnActivityDestroyed) }
             };
-            if (env->RegisterNatives(bootstrapClass, lifecycleMethods, 2) != JNI_OK ||
+            if (env->RegisterNatives(bootstrapClass, lifecycleMethods, 3) != JNI_OK ||
                 !describeAndClearJavaException(env).empty()) {
                 discordRpcDiagnostic("jni.lifecycle.register.failed");
                 break;
@@ -802,8 +810,9 @@ void RPCManager::initRPC() {
 }
 
 void RPCManager::setAppActive(bool active) {
+    // A stopped Activity is only backgrounded. Keep Discord's last presence;
+    // clearRPC() is reserved for final Activity destruction / mod unload.
     appActive.store(active);
-    if (!active) clearRPC();
 }
 
 void RPCManager::clearRPC() {
