@@ -57,16 +57,16 @@ namespace {
         switch (severity) {
             case 1:
             case 2:
-                geode::log::info("Discord SDK: {}", message);
+                geode::log::info("[DRPC-DIAG] SDK: {}", message);
                 break;
             case 3:
-                geode::log::warn("Discord SDK: {}", message);
+                geode::log::warn("[DRPC-DIAG] SDK: {}", message);
                 break;
             case 4:
-                geode::log::error("Discord SDK: {}", message);
+                geode::log::error("[DRPC-DIAG] SDK: {}", message);
                 break;
             default:
-                geode::log::debug("Discord SDK: {}", message);
+                geode::log::debug("[DRPC-DIAG] SDK: {}", message);
                 break;
         }
     }
