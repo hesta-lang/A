@@ -25,6 +25,8 @@ $on_mod(Loaded) {
     ButtonSettingPressedEventV3(Mod::get(), "check-sdk-files").listen([](std::string_view buttonKey) {
         if (buttonKey == "check") {
             checkDiscordSDKFiles();
+        } else if (buttonKey == "test") {
+            RPCManager::get().runAutoTest();
         }
     }).leak();
 #endif
