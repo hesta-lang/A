@@ -85,6 +85,7 @@ public:
     time_t startTime;
 
     void initRPC();
+    void runAutoTest();
     void clearRPC();
     void setRPC(RPCOptions options);
 
