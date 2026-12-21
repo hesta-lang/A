@@ -53,22 +53,34 @@ jobs:
             echo "=== EXTRACT AAR ==="
             unzip -q discord_partner_sdk.aar -d aar-inspection
             echo
-            echo "=== CLASSES.JAR CLASS INDEX ==="
-            if [ -f aar-inspection/classes.jar ]; then
-              jar tf aar-inspection/classes.jar | sort
+            echo "=== TOP-LEVEL AND NESTED JAVA JARS ==="
+            find aar-inspection -type f -name '*.jar' -print | sort
+            jar_classpath=""
+            while IFS= read -r jarfile; do
               echo
-              echo "=== DISCORD SDK INITIALIZATION CLASSES ==="
-              jar tf aar-inspection/classes.jar | grep -Ei 'DiscordSocialSdkInit|DiscordRpcClient|discord/socialsdk|Discord.*Activity|Application' || true
-              echo
-              echo "=== DISCORD SOCIAL INITIALIZER BYTECODE SIGNATURE ==="
-              class_path="$(jar tf aar-inspection/classes.jar | grep 'com/discord/socialsdk/DiscordSocialSdkInit.class' | head -n 1 || true)"
-              if [ -n "$class_path" ]; then
-                javap -classpath aar-inspection/classes.jar -p -s com.discord.socialsdk.DiscordSocialSdkInit
-              else
-                echo "DiscordSocialSdkInit not found at expected package."
-              fi
+              echo "--- $jarfile"
+              jar tf "$jarfile" | sort
+              jar_classpath="${jar_classpath:+$jar_classpath:}$jarfile"
+            done < <(find aar-inspection -type f -name '*.jar' -print | sort)
+            echo
+            echo "=== DISCORD SOCIAL SDK JAVA CLASSES ==="
+            for jarfile in aar-inspection/libs/*.jar aar-inspection/classes.jar; do
+              [ -f "$jarfile" ] || continue
+              jar tf "$jarfile" | grep -Ei 'DiscordSocialSdkInit|DiscordRpcClient|discord/socialsdk|Discord.*Activity|Application' || true
+            done
+            echo
+            echo "=== DISCORD SOCIAL INITIALIZER BYTECODE ==="
+            if jar tf aar-inspection/libs/discord_partner_sdk.jar 2>/dev/null | grep -q 'com/discord/socialsdk/DiscordSocialSdkInit.class'; then
+              javap -classpath "$jar_classpath" -p -s -c com.discord.socialsdk.DiscordSocialSdkInit
             else
-              echo "classes.jar is absent."
+              echo "DiscordSocialSdkInit not found in discord_partner_sdk.jar."
+            fi
+            echo
+            echo "=== DISCORD RPC CLIENT BYTECODE ==="
+            if jar tf aar-inspection/libs/discord_partner_sdk.jar 2>/dev/null | grep -q 'com/discord/socialsdk/DiscordRpcClient.class'; then
+              javap -classpath "$jar_classpath" -p -s -c com.discord.socialsdk.DiscordRpcClient
+            else
+              echo "DiscordRpcClient not found at expected package."
             fi
             echo
             echo "=== PREFAB MODULE METADATA ==="
@@ -82,6 +94,18 @@ jobs:
               readelf -d "$so" | grep -E 'NEEDED|SONAME|RPATH|RUNPATH' || true
               nm -D --defined-only "$so" 2>/dev/null | grep -Ei 'JNI_OnLoad|Discord.*Init|Discord.*Rpc|Java_.*discord' | head -n 100 || true
             done
+            echo
+            echo "=== COMPARE STANDALONE RELEASE SO WITH AAR ARM64 SO ==="
+            curl --fail --location --retry 3 --retry-delay 2 \
+              "https://github.com/hesta-lang/A/releases/download/discord-sdk-android/libdiscord_partner_sdk.so" \
+              -o standalone-libdiscord_partner_sdk.so
+            sha256sum standalone-libdiscord_partner_sdk.so aar-inspection/jni/arm64-v8a/libdiscord_partner_sdk.so
+            stat -c '%n %s bytes' standalone-libdiscord_partner_sdk.so aar-inspection/jni/arm64-v8a/libdiscord_partner_sdk.so
+            if cmp -s standalone-libdiscord_partner_sdk.so aar-inspection/jni/arm64-v8a/libdiscord_partner_sdk.so; then
+              echo "Standalone SO is byte-identical to the AAR ARM64 SO."
+            else
+              echo "WARNING: Standalone SO differs from the AAR ARM64 SO."
+            fi
             echo
             echo "=== PACKAGE DEPENDENCY HINTS ==="
             find aar-inspection -maxdepth 5 -type f \( -name '*.pom' -o -name '*.xml' -o -name '*.properties' \) -print -exec sed -n '1,200p' {} \; 2>/dev/null || true
