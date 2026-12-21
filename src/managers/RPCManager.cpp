@@ -6,6 +6,7 @@
 #include <dlfcn.h>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <chrono>
 #include <jni.h>
@@ -55,6 +56,10 @@ namespace {
 
     void logDiscordSdkMessage(const char* message, int severity) {
         if (!message) return;
+        const std::string_view text(message);
+        if (text.starts_with("RPC_UPDATE_RESULT=")) {
+            discordRpcDiagnostic("autotest.sdk_callback", text);
+        }
         switch (severity) {
             case 1:
             case 2:
@@ -556,7 +561,13 @@ namespace {
         discordRpcDiagnostic("native.bridge.symbols.success");
 
         discordRpcDiagnostic("native.bridge.initialize.begin");
-        const auto sdkLogDirectory = s_nativeRuntimeDir.string();
+        const auto sdkLogDirectory =
+            (std::filesystem::path(geode::Mod::get()->getConfigDir().string()) / "discord-rpc" / "runtime").string();
+        std::error_code logDirectoryError;
+        std::filesystem::create_directories(sdkLogDirectory, logDirectoryError);
+        if (logDirectoryError) {
+            discordRpcDiagnostic("native.sdk_log_directory.failed", logDirectoryError.message());
+        }
         if (!s_initialize(APPLICATION_ID, sdkLogDirectory.c_str(), dispatchDiscordTask, logDiscordSdkMessage)) {
             discordRpcDiagnostic("native.bridge.initialize.failed");
             geode::log::error("[DRPC-DIAG] Discord Social SDK C++ client initialization failed.");
