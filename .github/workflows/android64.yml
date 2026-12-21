@@ -1,11 +1,12 @@
-name: Build DiscordRPC2 for Android64
+name: Build Discord Rich Presence for Android64
 
 on:
   workflow_dispatch:
   push:
-    branches: ["main"]
+    branches: ["main", "android64-geode-6-discord-rpc"]
     paths:
       - "src/**"
+      - "external/discord-social-sdk/**"
       - "CMakeLists.txt"
       - "mod.json"
       - ".github/workflows/android64.yml"
@@ -19,6 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - name: Build Geode mod for Android64
         id: build
         uses: geode-sdk/build-geode-mod@main
@@ -27,19 +29,44 @@ jobs:
           target: Android64
           sdk: latest
           build-config: Release
-          android-min-sdk: 23
-          configure-args: -DDRPC_ENABLE_ANDROID_SOCIAL_SDK=ON -DDRPC_ANDROID_DIAGNOSTIC_INIT_ONLY=ON
+          android-min-sdk: 24
+          configure-args: -DDRPC_ENABLE_ANDROID_SOCIAL_SDK=OFF
+
       - name: Find generated package
         id: artifact
         shell: bash
         run: |
+          set -euo pipefail
           file="$(find . -type f -name '*.geode' -print -quit)"
-          if [ -z "$file" ]; then echo 'No .geode package generated'; exit 1; fi
+          if [ -z "$file" ]; then
+            echo 'No .geode package generated'
+            exit 1
+          fi
           echo "file=$file" >> "$GITHUB_OUTPUT"
           echo "Generated: $file"
+
+      - name: Verify Android build excludes crashing Social SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          package="${{ steps.artifact.outputs.file }}"
+          entries="$(unzip -Z1 "$package")"
+          mod_entry="$(printf '%s\n' "$entries" | grep -F '.android64.so' | head -n 1)"
+          test -n "$mod_entry"
+          if printf '%s\n' "$entries" | grep -Eq 'libdiscord_partner_sdk[.]so|libdiscord_rpc_bridge[.]so'; then
+            echo "Android package unexpectedly contains the disabled Discord Social SDK."
+            exit 1
+          fi
+          unzip -p "$package" "$mod_entry" > /tmp/geode-mod.so
+          if readelf -d /tmp/geode-mod.so | grep -E 'discord_partner_sdk|discord_rpc_bridge'; then
+            echo "The Geode mod still links to the disabled Discord Social SDK."
+            exit 1
+          fi
+          echo "Verified: standalone Geode package without Social SDK dependencies."
+
       - uses: actions/upload-artifact@v4
         with:
-          name: discordrpc2-android64-compile-test
+          name: discord-rich-presence-android64
           path: ${{ steps.artifact.outputs.file }}
           if-no-files-found: error
           retention-days: 14

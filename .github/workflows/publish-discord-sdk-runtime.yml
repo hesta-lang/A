@@ -1,0 +1,47 @@
+name: Publish Discord Android native runtime asset
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish-runtime:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download and verify Social SDK AAR
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 \
+            "https://github.com/hesta-lang/A/releases/download/discord-sdk-android/discord_partner_sdk.aar" \
+            -o discord_partner_sdk.aar
+          echo "4001d396ee59ee5883440811c965993e63b0c4b7c0010f0d164b84e8508ed978  discord_partner_sdk.aar" | sha256sum -c -
+
+      - name: Extract ARM64 native library
+        shell: bash
+        run: |
+          set -euo pipefail
+          unzip -Z1 discord_partner_sdk.aar > aar-entries.txt
+          mapfile -t matches < <(grep -E '(^|/)arm64-v8a/libdiscord_partner_sdk\.so$' aar-entries.txt)
+          if [ "${#matches[@]}" -ne 1 ]; then
+            echo "Expected exactly one ARM64 libdiscord_partner_sdk.so in the AAR."
+            cat aar-entries.txt
+            exit 1
+          fi
+          unzip -p discord_partner_sdk.aar "${matches[0]}" > libdiscord_partner_sdk.so
+          test -s libdiscord_partner_sdk.so
+          file libdiscord_partner_sdk.so
+          readelf -h libdiscord_partner_sdk.so | grep -E 'Class:|Machine:'
+          sha256sum libdiscord_partner_sdk.so
+
+      - name: Publish native library to existing SDK release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: discord-sdk-android
+          files: libdiscord_partner_sdk.so
+          fail_on_unmatched_files: true
+          overwrite_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
