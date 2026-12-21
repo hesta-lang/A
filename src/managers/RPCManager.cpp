@@ -588,7 +588,9 @@ namespace {
     bool s_callbackCheckpointWritten = false;
     bool s_firstPresenceUpdateAttempted = false;
     bool s_autoTestActive = false;
+    uint64_t s_callbackFrameCount = 0;
     std::chrono::steady_clock::time_point s_autoTestStarted{};
+    std::chrono::steady_clock::time_point s_lastPumpHeartbeat{};
 
     class DiscordCallbackPump final : public cocos2d::CCNode {
     public:
@@ -604,13 +606,21 @@ namespace {
         }
 
         void update(float) override {
-            if (s_runCallbacks) {
-                if (!s_callbackCheckpointWritten) {
-                    s_callbackCheckpointWritten = true;
-                    discordRpcDiagnostic("rpc.callbacks.first_frame");
-                }
-                s_runCallbacks();
+            ++s_callbackFrameCount;
+            if (!s_callbackCheckpointWritten) {
+                s_callbackCheckpointWritten = true;
+                discordRpcDiagnostic("rpc.callbacks.first_frame");
             }
+
+            const auto now = std::chrono::steady_clock::now();
+            if (now - s_lastPumpHeartbeat >= std::chrono::seconds(10)) {
+                s_lastPumpHeartbeat = now;
+                discordRpcDiagnostic("rpc.callbacks.heartbeat",
+                    "frames=" + std::to_string(s_callbackFrameCount) +
+                    ", sdk_callbacks=" + std::string(s_runCallbacks ? "active" : "waiting_for_sdk"));
+            }
+
+            if (s_runCallbacks) s_runCallbacks();
         }
     };
 
@@ -624,7 +634,12 @@ namespace {
                 discordRpcDiagnostic("rpc.callback_pump.create.failed");
                 geode::log::error("[DRPC-DIAG] Failed to create Discord callback pump.");
             } else {
-                discordRpcDiagnostic("rpc.callback_pump.create.success");
+                // The pump is process-lifetime infrastructure. Keep an explicit
+                // reference so its scheduled update cannot disappear when the
+                // autorelease pool drains, even before it is attached to a scene.
+                s_callbackPump->retain();
+                discordRpcDiagnostic("rpc.callback_pump.create.success",
+                    "scheduled update retained for process lifetime");
             }
         }
     }
