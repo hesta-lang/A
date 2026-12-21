@@ -61,19 +61,19 @@ jobs:
           set -euo pipefail
           package="${{ steps.artifact.outputs.file }}"
           entries="$(unzip -Z1 "$package")"
-          printf '%s\\n' "$entries" | grep -q 'libdiscord_rpc_bridge[.]so'
-          if printf '%s\\n' "$entries" | grep -q 'libdiscord_partner_sdk[.]so'; then
+          printf '%s\n' "$entries" | grep -q 'libdiscord_rpc_bridge[.]so'
+          if printf '%s\n' "$entries" | grep -q 'libdiscord_partner_sdk[.]so'; then
             echo "The native SDK must be downloaded at runtime, not bundled."
             exit 1
           fi
-          mod_entry="$(printf '%s\\n' "$entries" | grep -F '.android64.so' | head -n 1)"
+          mod_entry="$(printf '%s\n' "$entries" | grep -F '.android64.so' | head -n 1)"
           test -n "$mod_entry"
           unzip -p "$package" "$mod_entry" > /tmp/geode-mod.so
           if readelf -d /tmp/geode-mod.so | grep -E 'discord_partner_sdk|discord_rpc_bridge'; then
             echo "The Geode mod must load the bridge dynamically, not link it directly."
             exit 1
           fi
-          bridge_entry="$(printf '%s\\n' "$entries" | grep -F 'libdiscord_rpc_bridge.so' | head -n 1)"
+          bridge_entry="$(printf '%s\n' "$entries" | grep -F 'libdiscord_rpc_bridge.so' | head -n 1)"
           test -n "$bridge_entry"
           unzip -p "$package" "$bridge_entry" > /tmp/libdiscord_rpc_bridge.so
           if readelf -d /tmp/libdiscord_rpc_bridge.so | grep -Fq 'libdiscord_partner_sdk.so'; then
@@ -81,19 +81,19 @@ jobs:
             exit 1
           fi
           bridge_undefined="$(nm -D --undefined-only /tmp/libdiscord_rpc_bridge.so | awk '{print $NF}' | grep '^Discord_' | sort -u || true)"
-          sdk_defined="$(nm -D --defined-only external/discord-social-sdk/libs/arm64-v8a/libdiscord_partner_sdk.so | awk '{print $NF}' | sort -u)"
+          sdk_defined="$(nm -D --defined-only external/discord-social-sdk/libs/arm64-v8a/libdiscord_partner_sdk.so | awk '{print $NF}' | LC_ALL=C sort -u)"
           if [ -z "$bridge_undefined" ]; then
             echo "Bridge has no unresolved Discord C API imports to validate."
             exit 1
           fi
-          missing="$(comm -23 <(printf '%s\\n' "$bridge_undefined") <(printf '%s\\n' "$sdk_defined"))"
+          missing="$(LC_ALL=C comm -23 <(printf '%s\n' "$bridge_undefined") <(printf '%s\n' "$sdk_defined"))"
           if [ -n "$missing" ]; then
             echo "SDK does not export every Discord C API symbol required by the bridge:"
-            printf '%s\\n' "$missing"
+            printf '%s\n' "$missing"
             echo "Full bridge Discord undefined-symbol inventory:"
-            printf '%s\\n' "$bridge_undefined"
+            printf '%s\n' "$bridge_undefined"
             echo "Full SDK Discord defined-symbol inventory:"
-            printf '%s\\n' "$sdk_defined"
+            printf '%s\n' "$sdk_defined"
             exit 1
           fi
           echo "Verified: every Discord C API symbol imported by the bridge is exported by the pinned runtime SDK."
