@@ -12,7 +12,7 @@ on:
       - ".github/workflows/android64.yml"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-android64:
@@ -39,6 +39,17 @@ jobs:
             > external/discord-social-sdk/libs/arm64-v8a/libdiscord_partner_sdk.so
 
           echo "17e1b888e6f8857a77b02e80386fb5bfa2066a09800421e0516751b806a5284c  external/discord-social-sdk/libs/arm64-v8a/libdiscord_partner_sdk.so" | sha256sum --check
+
+          # Discord's Android .so has no DT_SONAME. Android API 23+ requires
+          # SONAME-correct DT_NEEDED resolution. Patch and publish this exact
+          # runtime binary, then link the bridge against the same patched file.
+          sudo apt-get update
+          sudo apt-get install -y patchelf
+          patchelf --set-soname libdiscord_partner_sdk.so external/discord-social-sdk/libs/arm64-v8a/libdiscord_partner_sdk.so
+          readelf -d external/discord-social-sdk/libs/arm64-v8a/libdiscord_partner_sdk.so | grep -F 'Library soname: [libdiscord_partner_sdk.so]'
+          sha256sum external/discord-social-sdk/libs/arm64-v8a/libdiscord_partner_sdk.so
+          stat -c 'PATCHED_SDK_SIZE=%s' external/discord-social-sdk/libs/arm64-v8a/libdiscord_partner_sdk.so
+          gh release upload discord-sdk-android external/discord-social-sdk/libs/arm64-v8a/libdiscord_partner_sdk.so --clobber
           test -s external/discord-social-sdk/include/discordpp.h
           test -s external/discord-social-sdk/include/cdiscord.h
 
@@ -92,11 +103,7 @@ jobs:
             readelf -d /tmp/libdiscord_rpc_bridge.so
             exit 1
           fi
-          sdk_soname="$(readelf -d external/discord-social-sdk/libs/arm64-v8a/libdiscord_partner_sdk.so | sed -n 's/.*SONAME.*\\[\\(.*\\)\\].*/\\1/p')"
-          if [ "$sdk_soname" != "libdiscord_partner_sdk.so" ]; then
-            echo "Unexpected SDK SONAME: $sdk_soname"
-            exit 1
-          fi
+          readelf -d external/discord-social-sdk/libs/arm64-v8a/libdiscord_partner_sdk.so | grep -Fq 'Library soname: [libdiscord_partner_sdk.so]'
           bridge_undefined="$(nm -D --undefined-only /tmp/libdiscord_rpc_bridge.so | awk '{print $NF}' | grep '^Discord_' | LC_ALL=C sort -u || true)"
           sdk_defined="$(nm -D --defined-only external/discord-social-sdk/libs/arm64-v8a/libdiscord_partner_sdk.so | awk '{print $NF}' | LC_ALL=C sort -u)"
           if [ -z "$bridge_undefined" ]; then
