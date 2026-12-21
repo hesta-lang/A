@@ -23,11 +23,11 @@ std::string getSysName() {
 $on_mod(Loaded) {
 #if defined(GEODE_IS_ANDROID)
     ButtonSettingPressedEventV3(Mod::get(), "check-sdk-files").listen([](std::string_view buttonKey) {
-        if (buttonKey == "check") {
-            checkDiscordSDKFiles();
-        } else if (buttonKey == "test") {
-            RPCManager::get().runAutoTest();
-        }
+        if (buttonKey == "check") checkDiscordSDKFiles();
+    }).leak();
+
+    ButtonSettingPressedEventV3(Mod::get(), "test-rpc").listen([](std::string_view buttonKey) {
+        if (buttonKey == "test") RPCManager::get().runAutoTest();
     }).leak();
 #endif
     auto& rpcManager = RPCManager::get();
