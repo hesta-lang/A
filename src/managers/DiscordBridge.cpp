@@ -83,9 +83,7 @@ extern "C" DRPC_BRIDGE_EXPORT bool drpc_bridge_initialize(
         s_client = std::make_shared<discordpp::Client>();
         if (s_log) s_log("Discord bridge: native SDK client constructed.", 2);
 
-        // Discord recommends configuring the SDK's persistent log directory
-        // immediately after constructing Client. This captures transport-level
-        // failures that may not be surfaced through the Geode callback.
+        // Configure persistent SDK logging immediately after constructing Client.
         if (logDirectory && *logDirectory) {
             const bool logFileReady = s_client->SetLogDir(
                 logDirectory, discordpp::LoggingSeverity::Verbose
@@ -99,7 +97,6 @@ extern "C" DRPC_BRIDGE_EXPORT bool drpc_bridge_initialize(
             s_log("Discord bridge: SDK log directory was not supplied.", 3);
         }
 
-        // Register immediately after configuring file logging to capture SDK diagnostics.
         s_client->AddLogCallback(
             [](std::string message, discordpp::LoggingSeverity severity) {
                 if (!s_dispatch || !s_log) return;
@@ -153,6 +150,10 @@ extern "C" DRPC_BRIDGE_EXPORT bool drpc_bridge_update_presence(
     activity.SetName("Geometry Dash");
     activity.SetState(state && *state ? state : "Playing Geometry Dash");
     activity.SetDetails(details && *details ? details : "Playing Geometry Dash");
+
+    // Mobile activities must explicitly advertise Android support. Without this
+    // platform bit, the SDK can accept an update while Discord omits it on mobile.
+    activity.SetSupportedPlatforms(discordpp::ActivityGamePlatforms::Android);
 
     discordpp::ActivityAssets assets;
     bool hasAssets = false;
