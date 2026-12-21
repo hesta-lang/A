@@ -8,6 +8,15 @@
 #include <optional>
 #include <string>
 
+// The Android Social SDK binary omits this invite-handle destructor export,
+// although discordpp.h emits a reference to it. This mod never creates or
+// consumes ActivityInvite objects (it only publishes Rich Presence), so a
+// no-op compatibility shim is safe for the RPC-only code path.
+extern "C" __attribute__((visibility("default")))
+void Discord_ActivityInvite_Drop(Discord_ActivityInvite* invite) {
+    (void)invite;
+}
+
 namespace {
     std::shared_ptr<discordpp::Client> s_client;
     DrpcBridgeDispatch s_dispatch = nullptr;
