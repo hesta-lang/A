@@ -24,6 +24,10 @@ extern "C" void Discord_VoiceSettings_Drop(Discord_VoiceSettings* self) {
     if (self) self->opaque = nullptr;
 }
 
+extern "C" void Discord_VADThresholdSettings_Drop(Discord_VADThresholdSettings* self) {
+    if (self) self->opaque = nullptr;
+}
+
 namespace {
     std::shared_ptr<discordpp::Client> s_client;
     DrpcBridgeDispatch s_dispatch = nullptr;
