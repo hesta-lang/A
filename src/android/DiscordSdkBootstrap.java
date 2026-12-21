@@ -2,6 +2,8 @@ package com.hesta.discordrpc;
 
 import android.app.Activity;
 import android.util.Log;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 
 import com.discord.socialsdk.DiscordSocialSdkInit;
 
@@ -27,6 +29,18 @@ public final class DiscordSdkBootstrap {
             Log.i(TAG, "[DRPC-DIAG] Java SDK bootstrap already completed");
             return;
         }
+
+        try {
+            PackageInfo discord = activity.getPackageManager().getPackageInfo("com.discord", 0);
+            Log.i(TAG, "[DRPC-DIAG] discord_app=installed package=com.discord version=" + discord.versionName);
+        } catch (PackageManager.NameNotFoundException missing) {
+            Log.e(TAG, "[DRPC-DIAG] discord_app=not_found package=com.discord");
+        } catch (Throwable queryFailure) {
+            Log.e(TAG, "[DRPC-DIAG] discord_app=check_failed", queryFailure);
+        }
+
+        Log.i(TAG, "[DRPC-DIAG] android_sdk=" + android.os.Build.VERSION.SDK_INT
+            + " activity=" + activity.getClass().getName());
 
         final CountDownLatch finished = new CountDownLatch(1);
         final AtomicReference<Throwable> failure = new AtomicReference<>();
