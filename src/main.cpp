@@ -4,6 +4,7 @@
 #endif
 #include <managers/RPCManager.hpp>
 #include <managers/Observer.hpp>
+#include <managers/SDKRuntime.hpp>
 
 using namespace geode::prelude;
 
@@ -20,6 +21,13 @@ std::string getSysName() {
 }
 
 $on_mod(Loaded) {
+#if defined(GEODE_IS_ANDROID)
+    ButtonSettingPressedEventV3(Mod::get(), "check-sdk-files").listen([](std::string_view buttonKey) {
+        if (buttonKey == "check") {
+            checkDiscordSDKFiles();
+        }
+    }).leak();
+#endif
     auto& rpcManager = RPCManager::get();
 #if !defined(GEODE_IS_ANDROID)
     rpcManager.initRPC();
