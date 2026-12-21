@@ -53,6 +53,7 @@ public final class DiscordSdkBootstrap {
         if (activity == null) {
             throw new IllegalArgumentException("Geometry Dash Activity is null");
         }
+        registerLifecycleCallbacks(activity);
         if (initialized) {
             Log.i(TAG, "[DRPC-DIAG] Java SDK bootstrap already completed");
             return;
