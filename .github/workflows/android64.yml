@@ -90,6 +90,10 @@ jobs:
           if [ -n "$missing" ]; then
             echo "SDK does not export every Discord C API symbol required by the bridge:"
             printf '%s\\n' "$missing"
+            echo "Full bridge Discord undefined-symbol inventory:"
+            printf '%s\\n' "$bridge_undefined"
+            echo "Full SDK Discord defined-symbol inventory:"
+            printf '%s\\n' "$sdk_defined"
             exit 1
           fi
           echo "Verified: every Discord C API symbol imported by the bridge is exported by the pinned runtime SDK."
